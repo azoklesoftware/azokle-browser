@@ -23,7 +23,7 @@ androidxMedia = "1.8.0"
 torAndroid = "0.4.9.14"
 camerax = "1.4.1"
 zxing = "3.5.4"
-json = "20260814"
+json = "20261213"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
