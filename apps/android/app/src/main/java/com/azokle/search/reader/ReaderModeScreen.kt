@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -63,6 +64,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -268,10 +273,14 @@ fun ReaderModeScreen(
                     // A- Button
                     Box(
                         modifier = Modifier
-                            .size(32.dp)
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                             .clip(CircleShape)
                             .background(selectedReaderTheme.bg)
                             .border(0.8.dp, selectedReaderTheme.border, CircleShape)
+                            .semantics {
+                                role = androidx.compose.ui.semantics.Role.Button
+                                contentDescription = "Decrease text size"
+                            }
                             .clickable { if (fontSizeSp > 13f) fontSizeSp -= 2f },
                         contentAlignment = Alignment.Center
                     ) {
@@ -286,10 +295,14 @@ fun ReaderModeScreen(
                     // A+ Button
                     Box(
                         modifier = Modifier
-                            .size(32.dp)
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                             .clip(CircleShape)
                             .background(selectedReaderTheme.bg)
                             .border(0.8.dp, selectedReaderTheme.border, CircleShape)
+                            .semantics {
+                                role = androidx.compose.ui.semantics.Role.Button
+                                contentDescription = "Increase text size"
+                            }
                             .clickable { if (fontSizeSp < 26f) fontSizeSp += 2f },
                         contentAlignment = Alignment.Center
                     ) {
@@ -304,8 +317,12 @@ fun ReaderModeScreen(
                     // Theme Cycler Circle
                     Box(
                         modifier = Modifier
-                            .size(32.dp)
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                             .clip(CircleShape)
+                            .semantics {
+                                role = androidx.compose.ui.semantics.Role.Button
+                                contentDescription = "Switch reader theme"
+                            }
                             .background(
                                 when (selectedReaderTheme) {
                                     ReaderTheme.LIGHT -> Color(0xFFFBF0D9)

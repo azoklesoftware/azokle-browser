@@ -61,7 +61,7 @@ impl Default for TorConfig {
         Self {
             socks_port: 9050,
             control_port: 9051,
-            data_dir: "~/.azokle/tor".to_string(),
+            data_dir: String::new(),
             bridges_enabled: false,
             dns_port: 9053,
         }
@@ -144,6 +144,44 @@ impl TorController {
         }
     }
 
+    /// Reads a complete Tor Control Protocol reply (handling multiline `250+` / `250-` responses up to 64 KiB).
+    fn read_control_reply(stream: &mut TcpStream) -> Result<String, String> {
+        let mut collected = Vec::with_capacity(512);
+        let mut chunk = [0u8; 512];
+        const MAX_REPLY_BYTES: usize = 64 * 1024;
+
+        loop {
+            let n = stream
+                .read(&mut chunk)
+                .map_err(|e| format!("Control socket read error: {}", e))?;
+            if n == 0 {
+                break;
+            }
+            if collected.len().saturating_add(n) > MAX_REPLY_BYTES {
+                return Err("Control socket reply exceeded size bound".to_string());
+            }
+            collected.extend_from_slice(&chunk[..n]);
+
+            let text = String::from_utf8_lossy(&collected);
+            if let Some(last_line) = text.trim_end_matches(&['\r', '\n'][..]).lines().last() {
+                let bytes = last_line.as_bytes();
+                // Tor control final line format is `XYZ ` (space after 3-digit status code) or `XYZ` alone.
+                if bytes.len() >= 3
+                    && bytes[..3].iter().all(|b| b.is_ascii_digit())
+                    && (bytes.len() == 3 || bytes[3] == b' ')
+                    && text.ends_with("\r\n")
+                {
+                    break;
+                }
+            }
+        }
+
+        if collected.is_empty() {
+            return Err("Empty control socket response".to_string());
+        }
+        Ok(String::from_utf8_lossy(&collected).into_owned())
+    }
+
     /// Rotates the Tor circuit via the Tor Control Port protocol (`SIGNAL NEWNYM`).
     ///
     /// Issues an `AUTHENTICATE` command followed by `SIGNAL NEWNYM` to instruct Tor to cease
@@ -170,12 +208,7 @@ impl TorController {
             .write_all(auth_cmd.as_bytes())
             .map_err(|e| format!("Control socket write error: {}", e))?;
 
-        let mut buf = [0u8; 128];
-        let n = stream
-            .read(&mut buf)
-            .map_err(|e| format!("Control socket auth read error: {}", e))?;
-
-        let response = String::from_utf8_lossy(&buf[..n]);
+        let response = Self::read_control_reply(&mut stream)?;
         if !response.starts_with("250") {
             return Err(format!(
                 "Control port authentication rejected: {}",
@@ -188,11 +221,7 @@ impl TorController {
             .write_all(b"SIGNAL NEWNYM\r\n")
             .map_err(|e| format!("Failed to send SIGNAL NEWNYM: {}", e))?;
 
-        let n = stream
-            .read(&mut buf)
-            .map_err(|e| format!("Failed to read NEWNYM response: {}", e))?;
-
-        let signal_resp = String::from_utf8_lossy(&buf[..n]);
+        let signal_resp = Self::read_control_reply(&mut stream)?;
         if signal_resp.starts_with("250") {
             let circuit_id = format!(
                 "0x{:X}",
@@ -230,11 +259,7 @@ impl TorController {
             .write_all(auth_cmd.as_bytes())
             .map_err(|e| format!("Control auth write error: {}", e))?;
 
-        let mut buf = [0u8; 1024];
-        let n = stream
-            .read(&mut buf)
-            .map_err(|e| format!("Control auth read error: {}", e))?;
-        let resp = String::from_utf8_lossy(&buf[..n]);
+        let resp = Self::read_control_reply(&mut stream)?;
         if !resp.starts_with("250") {
             return Err(format!("Control auth rejected: {}", resp.trim()));
         }
@@ -243,10 +268,7 @@ impl TorController {
         stream
             .write_all(b"GETINFO status/bootstrap-phase\r\n")
             .map_err(|e| format!("Failed to query bootstrap-phase: {}", e))?;
-        let n = stream
-            .read(&mut buf)
-            .map_err(|e| format!("Failed to read bootstrap status: {}", e))?;
-        let boot_resp = String::from_utf8_lossy(&buf[..n]);
+        let boot_resp = Self::read_control_reply(&mut stream)?;
         if !boot_resp.contains("PROGRESS=100") {
             return Err(format!(
                 "Tor daemon is not fully bootstrapped: {}",
@@ -258,26 +280,15 @@ impl TorController {
         stream
             .write_all(b"GETINFO circuit-status\r\n")
             .map_err(|e| format!("Failed to query circuit-status: {}", e))?;
-        let n = stream
-            .read(&mut buf)
-            .map_err(|e| format!("Failed to read circuit-status: {}", e))?;
-        let circ_resp = String::from_utf8_lossy(&buf[..n]);
+        let circ_resp = Self::read_control_reply(&mut stream)?;
 
         let circuit_id = circ_resp
             .lines()
             .find(|line| line.contains("BUILT"))
             .and_then(|line| line.split_whitespace().next())
-            .map(|id| format!("0x{:08X}", id.parse::<u64>().unwrap_or(1)))
-            .unwrap_or_else(|| {
-                format!(
-                    "0x{:08X}",
-                    std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .unwrap_or_default()
-                        .as_millis()
-                        & 0xFFFFFFFF
-                )
-            });
+            .and_then(|id| id.parse::<u64>().ok())
+            .map(|id| format!("0x{:08X}", id))
+            .ok_or_else(|| "No active BUILT Tor circuit found".to_string())?;
 
         Ok((circuit_id, "Tor Circuit Verified".to_string()))
     }
@@ -297,7 +308,9 @@ impl TorController {
         let latency_ms = start.elapsed().as_millis().max(1) as u32;
 
         // Query Tor control port (standard port = socks_port + 1, e.g. 9051 for 9050)
-        let control_port = socks_port + 1;
+        let control_port = socks_port
+            .checked_add(1)
+            .ok_or_else(|| format!("Invalid SOCKS port {}", socks_port))?;
         let (circuit_id, _status_desc) = Self::query_control_circuit_status(control_port, None)
             .map_err(|e| {
                 format!(

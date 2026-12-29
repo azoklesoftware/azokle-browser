@@ -90,11 +90,6 @@ class GeckoSwipeRefreshLayout @JvmOverloads constructor(
         }
 
     /**
-     * Whether the active page is currently loading
-     */
-    var isPageLoading: Boolean = false
-
-    /**
      * Debounce reload execution
      */
     private var lastRefreshTimestamp: Long = 0L
@@ -142,13 +137,6 @@ class GeckoSwipeRefreshLayout @JvmOverloads constructor(
      */
     private fun updateEnabledState() {
         isEnabled = !isFullScreen
-    }
-
-    /**
-     * Executes the request disallow intercept touch event operation.
-     */
-    override fun requestDisallowInterceptTouchEvent(b: Boolean) {
-        super.requestDisallowInterceptTouchEvent(b)
     }
 
     /**

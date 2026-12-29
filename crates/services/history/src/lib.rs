@@ -210,23 +210,26 @@ impl HistoryManager {
 
         let mut list = self.entries.write();
         if let Some(pos) = list.iter().position(|e| e.url == clean_url) {
-            let mut existing = list.remove(pos).unwrap();
-            existing.visit_count += 1;
-            if is_typed {
-                existing.typed_count += 1;
+            if let Some(mut existing) = list.remove(pos) {
+                existing.visit_count += 1;
+                if is_typed {
+                    existing.typed_count += 1;
+                }
+                existing.visit_time = now_ms;
+                if !title.trim().is_empty() {
+                    existing.title = clean_title;
+                }
+                existing.frecency = compute_frecency(
+                    existing.visit_count,
+                    existing.typed_count,
+                    existing.visit_time,
+                    now_ms,
+                );
+                list.push_front(existing.clone());
+                Some(existing)
+            } else {
+                None
             }
-            existing.visit_time = now_ms;
-            if !title.trim().is_empty() {
-                existing.title = clean_title;
-            }
-            existing.frecency = compute_frecency(
-                existing.visit_count,
-                existing.typed_count,
-                existing.visit_time,
-                now_ms,
-            );
-            list.push_front(existing.clone());
-            Some(existing)
         } else {
             let id = format!("hist_{}_{}", now_ms, list.len());
             let typed_count = if is_typed { 1 } else { 0 };
@@ -434,7 +437,11 @@ impl HistoryManager {
 
     /// Performs import json operation.
     pub fn import_json(&self, json_str: &str) -> usize {
-        if json_str.trim().is_empty() {
+        const MAX_IMPORT_BYTES: usize = 16 * 1024 * 1024;
+        const MAX_HISTORY_ENTRIES: usize = 10_000;
+        const MAX_URL_LEN: usize = 4096;
+
+        if json_str.trim().is_empty() || json_str.len() > MAX_IMPORT_BYTES {
             return 0;
         }
 
@@ -446,6 +453,9 @@ impl HistoryManager {
         let valid_entries: VecDeque<HistoryEntry> = imported
             .into_iter()
             .filter(|e| {
+                if e.url.len() > MAX_URL_LEN {
+                    return false;
+                }
                 let lower = e.url.trim().to_ascii_lowercase();
                 !lower.is_empty()
                     && !lower.starts_with("about:")
@@ -459,6 +469,7 @@ impl HistoryManager {
                     && !lower.starts_with("view-source:")
                     && !lower.starts_with("jar:")
             })
+            .take(MAX_HISTORY_ENTRIES)
             .collect();
 
         let count = valid_entries.len();

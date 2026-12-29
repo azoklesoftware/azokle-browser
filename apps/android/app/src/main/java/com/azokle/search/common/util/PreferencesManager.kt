@@ -25,7 +25,7 @@ import org.json.JSONArray
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 
-class PreferencesManager(private val context: Context) {
+class PreferencesManager private constructor(private val context: Context) {
     private val prefs: SharedPreferences = getOrCreateEncryptedPrefs(context)
 
     companion object {
@@ -96,22 +96,11 @@ class PreferencesManager(private val context: Context) {
          * Executes the create encrypted prefs operation.
          */
         private fun createEncryptedPrefs(context: Context): SharedPreferences {
-            var lastException: Exception? = null
-            for (attempt in 1..3) {
-                try {
-                    val masterKey = MasterKey.Builder(context)
-                        .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-                        .build()
-
-                    val encPrefs = EncryptedSharedPreferences.create(
-                        context,
-                        PREFS_FILE,
-                        masterKey,
-                        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-                        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-                    )
-
-                    // Seamless migration from legacy unencrypted SharedPreferences
+            return com.azokle.search.core.EncryptedPrefsFactory.create(
+                context = context,
+                fileName = PREFS_FILE,
+                logTag = "PreferencesManager",
+                onMigratedPrefs = { encPrefs ->
                     try {
                         val legacyPrefs = context.getSharedPreferences(LEGACY_PREFS_FILE, Context.MODE_PRIVATE)
                         val legacySearches = legacyPrefs.getString(KEY_RECENT_SEARCHES, null)
@@ -120,23 +109,8 @@ class PreferencesManager(private val context: Context) {
                             legacyPrefs.edit().remove(KEY_RECENT_SEARCHES).apply()
                         }
                     } catch (_: Exception) {}
-
-                    return encPrefs
-                } catch (e: Exception) {
-                    lastException = e
-                    android.util.Log.w("PreferencesManager", "Keystore init attempt $attempt/3 failed: ${e.message}")
-                    try {
-                        Thread.sleep(50L * attempt)
-                    } catch (_: InterruptedException) {
-                        Thread.currentThread().interrupt()
-                    }
                 }
-            }
-
-            // AZK-LOW-01: Fail closed with safe isolated dummy preferences on Keystore failure
-            // instead of silently degrading to unencrypted persistent storage.
-            android.util.Log.e("PreferencesManager", "Keystore unavailable. Failing closed with isolated dummy store: ${lastException?.message}")
-            return context.getSharedPreferences("${PREFS_FILE}_keystore_unavailable_dummy", Context.MODE_PRIVATE)
+            ).prefs
         }
     }
 

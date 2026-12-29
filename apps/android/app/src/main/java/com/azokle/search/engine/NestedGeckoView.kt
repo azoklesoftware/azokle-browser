@@ -42,18 +42,10 @@ class NestedGeckoView @JvmOverloads constructor(
 
     private val childHelper: NestedScrollingChildHelper = NestedScrollingChildHelper(this)
 
-    private var lastY: Int = 0
     private var initialDownY: Float = 0f
-    private val scrollOffset = IntArray(2)
-    private val scrollConsumed = IntArray(2)
-    private var nestedOffsetY: Int = 0
-
-    private var gestureCanReachParent: Boolean = true
 
     // Internal state mirrored from GeckoView's PanZoomController.InputResultDetail
     private var inputResult: Int = INPUT_HANDLING_UNKNOWN
-    private var scrollDirections: Int = PanZoomController.SCROLLABLE_FLAG_NONE
-    private var overscrollDirections: Int = PanZoomController.OVERSCROLL_FLAG_NONE
 
     companion object {
         const val INPUT_HANDLING_UNKNOWN = -1
@@ -113,8 +105,6 @@ class NestedGeckoView @JvmOverloads constructor(
 
         when (action) {
             MotionEvent.ACTION_DOWN -> {
-                nestedOffsetY = 0
-                lastY = ev.y.toInt()
                 initialDownY = ev.y
                 initialDownX = ev.x
 

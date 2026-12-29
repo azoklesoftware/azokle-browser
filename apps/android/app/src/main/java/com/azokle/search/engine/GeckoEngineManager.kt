@@ -42,6 +42,7 @@ import org.mozilla.geckoview.WebExtension
 object GeckoEngineManager {
     private var runtime: GeckoRuntime? = null
     private var applicationContext: Context? = null
+    private val engineScope = CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Default)
     var currentThemeMode: String = "system"
         private set
 
@@ -67,7 +68,7 @@ object GeckoEngineManager {
         try {
             runtime?.settings?.preferredColorScheme = scheme
         } catch (e: Exception) {
-            // Safe fallback
+            android.util.Log.w("GeckoEngineManager", "Failed to apply preferredColorScheme: ${e.message}")
         }
         notifyThemeChanged(currentThemeMode)
     }
@@ -238,7 +239,7 @@ object GeckoEngineManager {
                                 is JSONObject -> message
                                 is String -> if (message.length < 262144) JSONObject(message) else null
                                 else -> null
-                            } ?: return GeckoResult.fromValue<Any>(JSONObject().apply { put("error", "invalid_payload") })
+                            } ?: return GeckoResult.fromValue<Any>(JSONObject().apply { put("error", "invalid_payload") }.toString())
 
                             val type = json.optString("type", "").trim().take(64)
 
@@ -306,8 +307,28 @@ object GeckoEngineManager {
                                     val host = json.optString("host", "").trim().take(128)
                                     val cat = if (json.has("category")) json.optInt("category") else null
                                     if (host.isNotBlank()) {
-                                        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).launch {
+                                        engineScope.launch {
                                             com.azokle.search.adblock.AdBlockStats.recordBlock(host, cat)
+                                        }
+                                    }
+                                    JSONObject().apply { put("ok", true) }
+                                }
+                                "RECORD_BLOCKS" -> {
+                                    val items = json.optJSONArray("blocks")
+                                    if (items != null && items.length() > 0) {
+                                        val entries = mutableListOf<Pair<String, Int?>>()
+                                        for (i in 0 until minOf(items.length(), 100)) {
+                                            val entry = items.optJSONObject(i) ?: continue
+                                            val host = entry.optString("host", "").trim().take(128)
+                                            val cat = if (entry.has("category")) entry.optInt("category") else null
+                                            if (host.isNotBlank()) entries.add(host to cat)
+                                        }
+                                        if (entries.isNotEmpty()) {
+                                            engineScope.launch {
+                                                entries.forEach { (h, c) ->
+                                                    com.azokle.search.adblock.AdBlockStats.recordBlock(h, c)
+                                                }
+                                            }
                                         }
                                     }
                                     JSONObject().apply { put("ok", true) }
@@ -505,29 +526,20 @@ object GeckoEngineManager {
     /**
      * Clears all all data.
      */
+    /**
+     * Clears all data via clearAllCookiesAndSiteData so results and failures are logged.
+     */
     fun clearAllData(context: Context) {
-        try {
-            getRuntime(context).storageController.clearData(StorageController.ClearFlags.ALL)
-        } catch (e: Exception) {
-            // Ignore
-        }
+        clearAllCookiesAndSiteData(context)
     }
 
     /**
-     * Clears all host data.
+     * Clears all host data via clearStorageForHost so results and failures are logged.
      */
     fun clearHostData(context: Context, host: String) {
         if (host.isBlank()) return
-        try {
-            val sc = getRuntime(context).storageController
-            sc.clearDataFromHost(host, StorageController.ClearFlags.ALL)
-            val baseDomain = com.azokle.search.vault.OriginMatcher.extractRegistrableDomain(host)
-            if (baseDomain.isNotBlank() && !baseDomain.equals(host, ignoreCase = true)) {
-                sc.clearDataFromBaseDomain(baseDomain, StorageController.ClearFlags.ALL)
-            }
-        } catch (e: Exception) {
-            // Ignore
-        }
+        if (runtime == null) getRuntime(context)
+        clearStorageForHost(host)
     }
 
     @Volatile
@@ -671,10 +683,12 @@ object GeckoEngineManager {
              * Handles on print events.
              */
             override fun onPrint(input: java.io.InputStream) {
-                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                engineScope.launch(Dispatchers.IO) {
                     try {
-                        targetFile.outputStream().use { out ->
-                            input.copyTo(out)
+                        input.use { inStream ->
+                            targetFile.outputStream().use { out ->
+                                inStream.copyTo(out)
+                            }
                         }
                         com.azokle.search.downloads.DownloadManager.recordCompletedDownload(
                             context = context,
@@ -686,8 +700,13 @@ object GeckoEngineManager {
                             onComplete(targetFile)
                         }
                     } catch (e: Exception) {
+                        android.util.Log.e("GeckoEngineManager", "Failed writing printed PDF: ${e.message}")
                         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                             onComplete(null)
+                        }
+                    } finally {
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                            try { session.setPrintDelegate(null) } catch (_: Exception) {}
                         }
                     }
                 }
@@ -709,7 +728,7 @@ object GeckoEngineManager {
                 com.azokle.search.tabs.TabManager.reclaimInactiveTabMemory(maxActiveSessions = 1)
             }
         } catch (e: Exception) {
-            // Safe fallback
+            android.util.Log.w("GeckoEngineManager", "onTrimMemory cleanup failed: ${e.message}")
         }
     }
 

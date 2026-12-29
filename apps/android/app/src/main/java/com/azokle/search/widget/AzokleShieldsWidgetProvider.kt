@@ -102,8 +102,8 @@ class AzokleShieldsWidgetProvider : AppWidgetProvider() {
          */
         private fun formatCount(count: Long): String {
             return when {
-                count >= 1_000_000 -> String.format("%.1fM", count / 1_000_000.0)
-                count >= 1_000 -> String.format("%.1fK", count / 1_000.0)
+                count >= 1_000_000 -> String.format(java.util.Locale.US, "%.1fM", count / 1_000_000.0)
+                count >= 1_000 -> String.format(java.util.Locale.US, "%.1fK", count / 1_000.0)
                 else -> count.toString()
             }
         }
@@ -114,9 +114,9 @@ class AzokleShieldsWidgetProvider : AppWidgetProvider() {
         private fun formatBandwidth(totalBlocked: Long): String {
             val bytes = totalBlocked * 50L * 1024L // ~50KB per ad/tracker blocked
             return when {
-                bytes >= 1024L * 1024L * 1024L -> String.format("%.1f GB", bytes / (1024.0 * 1024.0 * 1024.0))
-                bytes >= 1024L * 1024L -> String.format("%.1f MB", bytes / (1024.0 * 1024.0))
-                bytes >= 1024L -> String.format("%.0f KB", bytes / 1024.0)
+                bytes >= 1024L * 1024L * 1024L -> String.format(java.util.Locale.US, "%.1f GB", bytes / (1024.0 * 1024.0 * 1024.0))
+                bytes >= 1024L * 1024L -> String.format(java.util.Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+                bytes >= 1024L -> String.format(java.util.Locale.US, "%.0f KB", bytes / 1024.0)
                 else -> "0 KB"
             }
         }
@@ -127,8 +127,8 @@ class AzokleShieldsWidgetProvider : AppWidgetProvider() {
         private fun formatTimeSaved(totalBlocked: Long): String {
             val seconds = totalBlocked * 50L / 1000L // ~50ms per network tracker saved
             return when {
-                seconds >= 3600 -> String.format("%.1fh", seconds / 3600.0)
-                seconds >= 60 -> String.format("%.1fm", seconds / 60.0)
+                seconds >= 3600 -> String.format(java.util.Locale.US, "%.1fh", seconds / 3600.0)
+                seconds >= 60 -> String.format(java.util.Locale.US, "%.1fm", seconds / 60.0)
                 else -> "${seconds}s"
             }
         }

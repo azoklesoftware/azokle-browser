@@ -60,6 +60,7 @@ interface IHttpsUpgrader {
  */
 object HttpsUpgrader : IHttpsUpgrader {
 
+    private const val MAX_FAILED_HOSTS = 500
     private val userExceptions = ConcurrentHashMap.newKeySet<String>()
     private val failedUpgradeHosts = ConcurrentHashMap.newKeySet<String>()
 
@@ -109,6 +110,9 @@ object HttpsUpgrader : IHttpsUpgrader {
     override fun recordUpgradeFailure(host: String) {
         val cleanHost = host.lowercase().trim()
         if (cleanHost.isNotBlank()) {
+            if (failedUpgradeHosts.size >= MAX_FAILED_HOSTS) {
+                failedUpgradeHosts.clear()
+            }
             failedUpgradeHosts.add(cleanHost)
         }
     }
@@ -150,24 +154,23 @@ object HttpsUpgrader : IHttpsUpgrader {
      * Checks whether local or onion host.
      */
     private fun isLocalOrOnionHost(host: String): Boolean {
-        val lower = host.lowercase()
-        return lower == "localhost" ||
-                lower.endsWith(".local") ||
-                lower.endsWith(".onion") ||
-                lower == "127.0.0.1" ||
-                lower.startsWith("10.") ||
-                lower.startsWith("192.168.") ||
-                (lower.startsWith("172.") && isPrivateSubnet172(lower))
-    }
-
-    /**
-     * Checks whether private subnet172.
-     */
-    private fun isPrivateSubnet172(host: String): Boolean {
-        val parts = host.split('.')
-        if (parts.size >= 2) {
-            val second = parts[1].toIntOrNull()
-            if (second != null && second in 16..31) return true
+        val lower = host.lowercase().trim().trimEnd('.')
+        val cleanHost = if (lower.startsWith("[") && lower.endsWith("]")) {
+            lower.substring(1, lower.length - 1)
+        } else lower
+        if (cleanHost == "localhost" || cleanHost.endsWith(".localhost") ||
+            cleanHost.endsWith(".local") || cleanHost.endsWith(".internal") ||
+            cleanHost == "onion" || cleanHost.endsWith(".onion")) {
+            return true
+        }
+        val isIpLiteral = (cleanHost.all { it.isDigit() || it == '.' } && cleanHost.count { it == '.' } == 3) || cleanHost.contains(':')
+        if (isIpLiteral) {
+            return try {
+                val addr = java.net.InetAddress.getByName(cleanHost)
+                com.azokle.search.downloads.DownloadManager.isPrivateOrLoopbackAddress(addr)
+            } catch (_: Exception) {
+                true
+            }
         }
         return false
     }

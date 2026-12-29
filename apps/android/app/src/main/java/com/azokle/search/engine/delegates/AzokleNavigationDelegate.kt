@@ -83,7 +83,11 @@ class AzokleNavigationDelegate(
                     TabManager.markTabLoaded(tabId, it)
                 }
                 onUrlChanged(it)
-                TabManager.updateActiveTab(it, "")
+                if (tabId != null) {
+                    TabManager.updateTabState(tabId, it, "")
+                } else {
+                    TabManager.updateActiveTab(it, "")
+                }
                 onLoadErrorChanged(null)
             }
         }
@@ -109,6 +113,15 @@ class AzokleNavigationDelegate(
 
         // 1. Block dangerous internal and privileged schemes
         if (NavigationSecurity.isForbiddenWebScheme(scheme)) {
+            return GeckoResult.fromValue(AllowOrDeny.DENY)
+        }
+
+        // 1.5 Enforce Enterprise MDM / policies.json domain blocklist
+        val targetHost = try { Uri.parse(uriStr).host ?: "" } catch (_: Exception) { "" }
+        if (com.azokle.search.engine.EnterprisePolicyManager.isDomainBlockedByPolicy(targetHost)) {
+            Handler(Looper.getMainLooper()).post {
+                onLoadErrorChanged(BrowserErrorType.connectionRefused(uriStr))
+            }
             return GeckoResult.fromValue(AllowOrDeny.DENY)
         }
 
@@ -246,8 +259,6 @@ class AzokleNavigationDelegate(
             else -> {
                 if (error.category == WebRequestError.ERROR_CATEGORY_SECURITY) {
                     BrowserErrorType.sslWarning(failedUri)
-                } else if (error.code == WebRequestError.ERROR_UNKNOWN_HOST) {
-                    BrowserErrorType.dnsNotFound(failedUri)
                 } else {
                     BrowserErrorType.generic(failedUri, "ERR_CODE_${error.code}")
                 }
@@ -258,78 +269,5 @@ class AzokleNavigationDelegate(
         }
         onLoadErrorChanged(errorType)
         return null
-    }
-
-    /**
-     * Checks whether page reload.
-     */
-    private fun isPageReload(uriStr: String, request: GeckoSession.NavigationDelegate.LoadRequest): Boolean {
-        /**
-         * Executes the normalize operation.
-         */
-        fun normalize(url: String?): String {
-            if (url.isNullOrBlank()) return ""
-            return url.substringBefore('#').trimEnd('/')
-        }
-
-        val targetNorm = normalize(uriStr)
-        if (targetNorm.isBlank()) return false
-
-        val lastNorm = normalize(lastLoadedUrl)
-        if (lastNorm.isNotBlank() && targetNorm.equals(lastNorm, ignoreCase = true)) {
-            return true
-        }
-
-        val tabUrlNorm = normalize(tabId?.let { TabManager.getTab(it)?.url })
-        if (tabUrlNorm.isNotBlank() && targetNorm.equals(tabUrlNorm, ignoreCase = true)) {
-            return true
-        }
-
-        val triggerNorm = normalize(request.triggerUri)
-        if (triggerNorm.isNotBlank() && targetNorm.equals(triggerNorm, ignoreCase = true)) {
-            return true
-        }
-
-        return false
-    }
-
-    /**
-     * Checks whether internal platform navigation.
-     */
-    private fun isInternalPlatformNavigation(uriStr: String, request: GeckoSession.NavigationDelegate.LoadRequest): Boolean {
-        /**
-         * Executes the extract domain operation.
-         */
-        fun extractDomain(url: String?): String? {
-            if (url.isNullOrBlank()) return null
-            return try {
-                val host = Uri.parse(url).host?.lowercase() ?: return null
-                host.removePrefix("www.").removePrefix("m.")
-            } catch (e: Exception) {
-                null
-            }
-        }
-
-        val targetDomain = extractDomain(uriStr) ?: return false
-        if (targetDomain != "youtube.com" && targetDomain != "vimeo.com" && targetDomain != "youtu.be") {
-            return false
-        }
-
-        val triggerDomain = extractDomain(request.triggerUri)
-        val lastDomain = extractDomain(lastLoadedUrl)
-        val tabDomain = extractDomain(tabId?.let { TabManager.getTab(it)?.url })
-
-        /**
-         * Executes the matches target operation.
-         */
-        fun matchesTarget(d: String?): Boolean {
-            if (d == null) return false
-            if (targetDomain == "youtube.com" || targetDomain == "youtu.be") {
-                return d == "youtube.com" || d == "youtu.be"
-            }
-            return d == targetDomain
-        }
-
-        return matchesTarget(triggerDomain) || matchesTarget(lastDomain) || matchesTarget(tabDomain)
     }
 }

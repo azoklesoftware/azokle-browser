@@ -62,39 +62,13 @@ class PasskeyVaultManager private constructor(context: Context) {
          * Executes the create encrypted prefs operation.
          */
         private fun createEncryptedPrefs(context: Context): SharedPreferences {
-            var lastException: Exception? = null
-            for (attempt in 1..3) {
-                try {
-                    val masterKey = MasterKey.Builder(context)
-                        .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-                        .build()
-
-                    val p = EncryptedSharedPreferences.create(
-                        context,
-                        PREFS_FILE,
-                        masterKey,
-                        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-                        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-                    )
-                    isEncryptedStoreActive = true
-                    return p
-                } catch (e: Exception) {
-                    lastException = e
-                    android.util.Log.w("PasskeyVaultManager", "Keystore init attempt $attempt/3 failed: ${e.message}")
-                    try {
-                        Thread.sleep(50L * attempt)
-                    } catch (_: InterruptedException) {
-                        Thread.currentThread().interrupt()
-                    }
-                }
-            }
-
-            android.util.Log.e(
-                "PasskeyVaultManager",
-                "Android Keystore unavailable. Preserving encrypted vault without deletion: ${lastException?.message}"
+            val res = com.azokle.search.core.EncryptedPrefsFactory.create(
+                context = context,
+                fileName = PREFS_FILE,
+                logTag = "PasskeyVaultManager"
             )
-            isEncryptedStoreActive = false
-            return context.getSharedPreferences("${PREFS_FILE}_locked_dummy", Context.MODE_PRIVATE)
+            isEncryptedStoreActive = res.isEncrypted
+            return res.prefs
         }
     }
 
@@ -138,6 +112,7 @@ class PasskeyVaultManager private constructor(context: Context) {
     /**
      * Executes the record passkey operation.
      */
+    @Synchronized
     fun recordPasskey(rpId: String, userName: String, userHandle: String = "", isSovereign: Boolean = false) {
         val current = _passkeysFlow.value.toMutableList()
         val existingIdx = current.indexOfFirst { it.rpId.equals(rpId, ignoreCase = true) && it.userName.equals(userName, ignoreCase = true) }
@@ -168,6 +143,7 @@ class PasskeyVaultManager private constructor(context: Context) {
     /**
      * Removes the specified passkey.
      */
+    @Synchronized
     fun deletePasskey(id: String) {
         val updated = _passkeysFlow.value.filter { it.id != id }
         _passkeysFlow.value = updated
@@ -177,21 +153,25 @@ class PasskeyVaultManager private constructor(context: Context) {
     /**
      * Clears all passkey metadata from secure storage and memory.
      */
+    @Synchronized
     fun clearAll() {
         _passkeysFlow.value = emptyList()
         try {
             prefs.edit().remove(KEY_PASSKEYS).apply()
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            android.util.Log.w("PasskeyVaultManager", "Failed clearing passkeys: ${e.message}")
+        }
     }
 
 
     /**
-     * Retrieves the passkeys for domain.
+     * Retrieves the passkeys for domain using Public-Suffix-aware OriginMatcher boundary checks.
      */
     fun getPasskeysForDomain(domain: String): List<PasskeyItem> {
         val clean = domain.lowercase().trim()
+        if (clean.isBlank()) return emptyList()
         return _passkeysFlow.value.filter {
-            it.rpId.equals(clean, ignoreCase = true) || clean.endsWith(".${it.rpId}") || it.rpId.endsWith(".$clean")
+            com.azokle.search.vault.OriginMatcher.matches(it.rpId, clean)
         }
     }
 

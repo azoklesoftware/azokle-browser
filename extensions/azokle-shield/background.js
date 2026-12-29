@@ -392,12 +392,16 @@
 
         try {
             if (typeof browser !== 'undefined' && browser.runtime && browser.runtime.sendNativeMessage) {
-                // Send in batch if multiple, or single
-                for (var i = 0; i < reports.length; i++) {
+                if (reports.length === 1) {
                     browser.runtime.sendNativeMessage('nativeApp', {
                         type: 'RECORD_BLOCK',
-                        host: reports[i].host,
-                        category: reports[i].category
+                        host: reports[0].host,
+                        category: reports[0].category
+                    }).catch(function() {});
+                } else {
+                    browser.runtime.sendNativeMessage('nativeApp', {
+                        type: 'RECORD_BLOCKS',
+                        blocks: reports
                     }).catch(function() {});
                 }
             }
@@ -507,7 +511,7 @@
                         reportBlockToApp(host, cachedHost.category);
                         return hostSurrogate;
                     }
-                    if (cachedHost.redirectUrl) {
+                    if (cachedHost.redirectUrl && isSafeRedirectUrl(cachedHost.redirectUrl)) {
                         reportBlockToApp(host, cachedHost.category);
                         return { redirectUrl: cachedHost.redirectUrl };
                     }
@@ -527,7 +531,7 @@
                         reportBlockToApp(host, cachedUrl.category);
                         return urlSurrogate;
                     }
-                    if (cachedUrl.redirectUrl) {
+                    if (cachedUrl.redirectUrl && isSafeRedirectUrl(cachedUrl.redirectUrl)) {
                         reportBlockToApp(host, cachedUrl.category);
                         return { redirectUrl: cachedUrl.redirectUrl };
                     }

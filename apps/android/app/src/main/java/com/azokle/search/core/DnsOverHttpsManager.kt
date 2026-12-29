@@ -20,6 +20,7 @@ import android.content.Context
 import com.azokle.search.common.util.PreferencesManager
 import com.azokle.search.tor.TorCircuitManager
 import com.azokle.search.tor.TorRemoteDns
+import kotlinx.coroutines.launch
 import okhttp3.Dns
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -138,16 +139,16 @@ object DnsOverHttpsManager {
             if (TorCircuitManager.isTorActive) {
                 return TorRemoteDns.lookup(hostname)
             }
-            val dns = getDnsForProvider(activeProviderId)
-            return try {
-                dns.lookup(hostname)
-            } catch (e: Exception) {
-                try {
+            if (activeProviderId.equals("system", ignoreCase = true)) {
+                return try {
                     Dns.SYSTEM.lookup(hostname)
-                } catch (e2: Exception) {
+                } catch (_: Exception) {
                     emptyList()
                 }
             }
+            // Enforce strict DoH without silently falling back to plaintext OS/ISP DNS when DoH is enabled
+            val dns = getDnsForProvider(activeProviderId)
+            return dns.lookup(hostname)
         }
     }
 
@@ -197,6 +198,7 @@ object DnsOverHttpsManager {
             }
             val port = TorCircuitManager.socksPort.coerceAtLeast(1)
             val key = "tor_${port}_$followRedirects"
+            clientCache.keys.removeAll { it.startsWith("tor_") && !it.startsWith("tor_${port}_") }
             return clientCache.getOrPut(key) {
                 val proxy = java.net.Proxy(
                     java.net.Proxy.Type.SOCKS,
@@ -222,16 +224,66 @@ object DnsOverHttpsManager {
         }
     }
 
+    private const val MAX_CNAME_CACHE = 512
     private data class CnameCacheEntry(val canonicalHost: String?, val expiresAtMs: Long)
     private val cnameCache = java.util.concurrent.ConcurrentHashMap<String, CnameCacheEntry>()
+    private val cnameScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
+    )
+
+    private fun putCnameCache(host: String, entry: CnameCacheEntry) {
+        if (cnameCache.size >= MAX_CNAME_CACHE) {
+            val now = System.currentTimeMillis()
+            cnameCache.entries.removeIf { now >= it.value.expiresAtMs }
+            if (cnameCache.size >= MAX_CNAME_CACHE) {
+                val excess = cnameCache.size - (MAX_CNAME_CACHE / 2)
+                cnameCache.keys.take(excess).forEach { cnameCache.remove(it) }
+            }
+        }
+        cnameCache[host] = entry
+    }
+
+    /**
+     * Non-blocking O(1) lookup for cached CNAME results used on hot request-filtering paths.
+     */
+    fun resolveCnameCachedOnly(hostname: String): String? {
+        if (TorCircuitManager.isTorActive) return null
+        val cleanHost = hostname.lowercase().trim().trimEnd('.')
+        if (cleanHost.isBlank()) return null
+        val cached = cnameCache[cleanHost] ?: return null
+        return if (System.currentTimeMillis() < cached.expiresAtMs) {
+            cached.canonicalHost
+        } else {
+            cnameCache.remove(cleanHost)
+            null
+        }
+    }
+
+    /**
+     * Prefetches canonical CNAME asynchronously into [cnameCache] without blocking request threads.
+     */
+    fun prefetchCnameAsync(hostname: String) {
+        if (TorCircuitManager.isTorActive) return
+        val provider = getProvider(activeProviderId)
+        if (provider.id == "system" || provider.url.isBlank()) return
+        val cleanHost = hostname.lowercase().trim().trimEnd('.')
+        if (cleanHost.isBlank() || cnameCache.containsKey(cleanHost)) return
+        cnameScope.launch {
+            resolveCname(cleanHost)
+        }
+    }
 
     /**
      * Resolves the canonical CNAME alias of a domain over encrypted DNS (DoH).
-     * Used for uncovering CNAME-cloaked third-party trackers disguised under first-party subdomains.
+     * Skips remote DoH lookups when "system" DNS or Tor mode is active.
      */
     fun resolveCname(hostname: String): String? {
         // AZK-VULN-15: Never query clearnet DoH during active Tor sessions to prevent DNS leaks
         if (TorCircuitManager.isTorActive) {
+            return null
+        }
+        val provider = getProvider(activeProviderId)
+        if (provider.id == "system" || provider.url.isBlank()) {
             return null
         }
         val cleanHost = hostname.lowercase().trim().trimEnd('.')
@@ -249,12 +301,7 @@ object DnsOverHttpsManager {
             }
         }
 
-        val provider = getProvider(activeProviderId)
-        val endpoint = if (provider.id == "system" || provider.url.isBlank()) {
-            "https://cloudflare-dns.com/dns-query"
-        } else {
-            provider.url
-        }
+        val endpoint = provider.url
 
         return try {
             val url = "$endpoint?name=$cleanHost&type=CNAME".toHttpUrl()
@@ -265,7 +312,7 @@ object DnsOverHttpsManager {
 
             bootstrapClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    cnameCache[cleanHost] = CnameCacheEntry(null, now + 60_000)
+                    putCnameCache(cleanHost, CnameCacheEntry(null, now + 60_000))
                     return null
                 }
                 val body = response.body.string()
@@ -280,17 +327,17 @@ object DnsOverHttpsManager {
                             if (data.isNotBlank() && data != cleanHost) {
                                 val ttl = ans.optLong("TTL", 300L)
                                 val ttlMs = maxOf(60_000L, minOf(ttl * 1000L, 3600_000L))
-                                cnameCache[cleanHost] = CnameCacheEntry(data, now + ttlMs)
+                                putCnameCache(cleanHost, CnameCacheEntry(data, now + ttlMs))
                                 return data
                             }
                         }
                     }
                 }
-                cnameCache[cleanHost] = CnameCacheEntry(null, now + 300_000)
+                putCnameCache(cleanHost, CnameCacheEntry(null, now + 300_000))
                 null
             }
         } catch (e: Exception) {
-            cnameCache[cleanHost] = CnameCacheEntry(null, now + 60_000)
+            putCnameCache(cleanHost, CnameCacheEntry(null, now + 60_000))
             null
         }
     }
@@ -306,7 +353,7 @@ object DnsOverHttpsManager {
      * Executes the create doh dns operation.
      */
     fun createDohDns(context: Context): Dns {
-        val prefs = PreferencesManager(context)
+        val prefs = PreferencesManager.getInstance(context)
         val selectedId = prefs.getDohProvider()
         return getDnsForProvider(selectedId)
     }

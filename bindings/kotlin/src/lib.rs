@@ -56,6 +56,79 @@ macro_rules! safe_jni {
     };
 }
 
+/// Panic-safe JNI execution wrapper for non-null `jstring`-returning native methods.
+///
+/// Allocates the fallback `jstring` only if a Rust panic is caught, avoiding wasted
+/// JNI local references on normal execution and preventing Kotlin NPEs.
+macro_rules! safe_jni_str {
+    ($env:expr, $fallback:expr, $body:expr) => {
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| $body)) {
+            Ok(v) => v,
+            Err(e) => {
+                log::error!("Azokle Rust core caught panic at JNI boundary: {:?}", e);
+                safe_jstring($env, $fallback)
+            }
+        }
+    };
+}
+
+/// Shared URL evaluation pipeline used by `checkUrl`, `checkNetworkRequest`, and `checkUrlFast`.
+///
+/// Returns `(is_host_exception, FilterDecision)` so adblock rules, shield host exclusions,
+/// and tracker classification stay consistent across all Kotlin/JNI entry points.
+fn evaluate_url_decision(
+    core: &AzokleCoreEngine,
+    url_str: &str,
+    source_str: Option<&str>,
+    request_type: Option<&str>,
+    is_third_party: bool,
+) -> (bool, azokle_core::FilterDecision) {
+    if let Some(src) = source_str {
+        if let Ok(src_url) = url::Url::parse(src) {
+            if let Some(src_host) = src_url.host_str() {
+                if core
+                    .disabled_hosts
+                    .read()
+                    .contains(&src_host.to_lowercase())
+                {
+                    return (
+                        true,
+                        azokle_core::FilterDecision {
+                            is_exception: true,
+                            ..Default::default()
+                        },
+                    );
+                }
+            }
+        }
+    }
+
+    let mut decision = match request_type {
+        Some(rt) => core
+            .adblock
+            .check_network_request(url_str, source_str, Some(rt), is_third_party),
+        None => core.adblock.check_url(url_str, source_str, is_third_party),
+    };
+
+    let target_host = url::Url::parse(url_str)
+        .ok()
+        .and_then(|u| u.host_str().map(|h| h.to_lowercase()));
+
+    if let Some(ref th) = target_host {
+        if core.trackers.is_tracker(th) {
+            if !decision.should_block && is_third_party {
+                decision.should_block = true;
+                decision.category = BlockCategory::Tracker;
+                decision.matched_rule = Some(format!("||{}^", th));
+            } else if decision.should_block && decision.category == BlockCategory::Ad {
+                decision.category = BlockCategory::Tracker;
+            }
+        }
+    }
+
+    (false, decision)
+}
+
 /// Panic-safe JNI execution wrapper for void-returning native methods.
 macro_rules! safe_jni_void {
     ($body:expr) => {
@@ -193,8 +266,7 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_unwrapBounceUrl(
     _class: JClass,
     url: JString,
 ) -> jstring {
-    let fallback = safe_jstring(&mut env, "");
-    safe_jni!(fallback, {
+    safe_jni_str!(&mut env, "", {
         let url_str = match env.get_string(&url) {
             Ok(s) => String::from(s.to_str().unwrap_or("")),
             Err(_) => return safe_jstring(&mut env, ""),
@@ -265,8 +337,7 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_checkUrl(
     source_origin: JString,
     is_third_party: jboolean,
 ) -> jstring {
-    let fallback = safe_jstring(&mut env, "{}");
-    safe_jni!(fallback, {
+    safe_jni_str!(&mut env, "{}", {
         let url_str = match env.get_string(&url) {
             Ok(s) => String::from(s.to_str().unwrap_or("")),
             Err(_) => return safe_jstring(&mut env, "{}"),
@@ -281,46 +352,21 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_checkUrl(
         };
 
         let core = get_core();
-
-        // Check if shield disabled for source origin
-        if let Some(ref src) = source_str {
-            if let Ok(src_url) = url::Url::parse(src) {
-                if let Some(src_host) = src_url.host_str() {
-                    if core
-                        .disabled_hosts
-                        .read()
-                        .contains(&src_host.to_lowercase())
-                    {
-                        let res = serde_json::json!({
-                            "should_block": false,
-                            "category": 0,
-                            "matched_rule": null,
-                            "is_exception": true
-                        });
-                        return safe_jstring(&mut env, &res.to_string());
-                    }
-                }
-            }
-        }
-
-        let mut decision =
-            core.adblock
-                .check_url(&url_str, source_str.as_deref(), is_third_party == JNI_TRUE);
-
-        let target_host = url::Url::parse(&url_str)
-            .ok()
-            .and_then(|u| u.host_str().map(|h| h.to_lowercase()));
-
-        if let Some(ref th) = target_host {
-            if core.trackers.is_tracker(th) {
-                if !decision.should_block && is_third_party == JNI_TRUE {
-                    decision.should_block = true;
-                    decision.category = BlockCategory::Tracker;
-                    decision.matched_rule = Some(format!("||{}^", th));
-                } else if decision.should_block && decision.category == BlockCategory::Ad {
-                    decision.category = BlockCategory::Tracker;
-                }
-            }
+        let (host_disabled, decision) = evaluate_url_decision(
+            &core,
+            &url_str,
+            source_str.as_deref(),
+            None,
+            is_third_party == JNI_TRUE,
+        );
+        if host_disabled {
+            let res = serde_json::json!({
+                "should_block": false,
+                "category": 0,
+                "matched_rule": null,
+                "is_exception": true
+            });
+            return safe_jstring(&mut env, &res.to_string());
         }
 
         let json_str = serde_json::to_string(&decision).unwrap_or_else(|_| "{}".to_string());
@@ -338,8 +384,7 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_checkNetworkReques
     request_type: JString,
     is_third_party: jboolean,
 ) -> jstring {
-    let fallback = safe_jstring(&mut env, "{}");
-    safe_jni!(fallback, {
+    safe_jni_str!(&mut env, "{}", {
         let url_str = match env.get_string(&url) {
             Ok(s) => String::from(s.to_str().unwrap_or("")),
             Err(_) => return safe_jstring(&mut env, "{}"),
@@ -362,49 +407,21 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_checkNetworkReques
         };
 
         let core = get_core();
-
-        // Check if shield disabled for source origin
-        if let Some(ref src) = source_str {
-            if let Ok(src_url) = url::Url::parse(src) {
-                if let Some(src_host) = src_url.host_str() {
-                    if core
-                        .disabled_hosts
-                        .read()
-                        .contains(&src_host.to_lowercase())
-                    {
-                        let res = serde_json::json!({
-                            "should_block": false,
-                            "category": 0,
-                            "matched_rule": null,
-                            "is_exception": true
-                        });
-                        return safe_jstring(&mut env, &res.to_string());
-                    }
-                }
-            }
-        }
-
-        let mut decision = core.adblock.check_network_request(
+        let (host_disabled, decision) = evaluate_url_decision(
+            &core,
             &url_str,
             source_str.as_deref(),
             req_type_str.as_deref(),
             is_third_party == JNI_TRUE,
         );
-
-        let target_host = url::Url::parse(&url_str)
-            .ok()
-            .and_then(|u| u.host_str().map(|h| h.to_lowercase()));
-
-        if let Some(ref th) = target_host {
-            if core.trackers.is_tracker(th) {
-                if !decision.should_block && is_third_party == JNI_TRUE {
-                    decision.should_block = true;
-                    decision.category = BlockCategory::Tracker;
-                    decision.matched_rule = Some(format!("||{}^", th));
-                } else if decision.should_block && decision.category == BlockCategory::Ad {
-                    decision.category = BlockCategory::Tracker;
-                }
-            }
+        if host_disabled {
+            let res = serde_json::json!({
+                "should_block": false,
+                "category": 0,
+                "matched_rule": null,
+                "is_exception": true
+            });
+            return safe_jstring(&mut env, &res.to_string());
         }
 
         let json_str = serde_json::to_string(&decision).unwrap_or_else(|_| "{}".to_string());
@@ -443,40 +460,15 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_checkUrlFast(
         };
 
         let core = get_core();
-
-        // Check if shield disabled for source origin
-        if let Some(ref src) = source_str {
-            if let Ok(src_url) = url::Url::parse(src) {
-                if let Some(src_host) = src_url.host_str() {
-                    if core
-                        .disabled_hosts
-                        .read()
-                        .contains(&src_host.to_lowercase())
-                    {
-                        return 0;
-                    }
-                }
-            }
-        }
-
-        let mut decision =
-            core.adblock
-                .check_url(&url_str, source_str.as_deref(), is_third_party == JNI_TRUE);
-
-        let target_host = url::Url::parse(&url_str)
-            .ok()
-            .and_then(|u| u.host_str().map(|h| h.to_lowercase()));
-
-        if let Some(ref th) = target_host {
-            if core.trackers.is_tracker(th) {
-                if !decision.should_block && is_third_party == JNI_TRUE {
-                    decision.should_block = true;
-                    decision.category = BlockCategory::Tracker;
-                    decision.matched_rule = Some(format!("||{}^", th));
-                } else if decision.should_block && decision.category == BlockCategory::Ad {
-                    decision.category = BlockCategory::Tracker;
-                }
-            }
+        let (host_disabled, decision) = evaluate_url_decision(
+            &core,
+            &url_str,
+            source_str.as_deref(),
+            None,
+            is_third_party == JNI_TRUE,
+        );
+        if host_disabled {
+            return 0;
         }
 
         let mut packed: jlong = 0;
@@ -505,7 +497,7 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_cleanUrl(
     _class: JClass,
     url: JString,
 ) -> jstring {
-    safe_jni!(std::ptr::null_mut(), {
+    safe_jni_str!(&mut env, "", {
         let url_str = match env.get_string(&url) {
             Ok(s) => String::from(s.to_str().unwrap_or("")),
             Err(_) => return safe_jstring(&mut env, ""),
@@ -523,7 +515,7 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_getCosmeticCss(
     _class: JClass,
     domain: JString,
 ) -> jstring {
-    safe_jni!(std::ptr::null_mut(), {
+    safe_jni_str!(&mut env, "", {
         let domain_str = match env.get_string(&domain) {
             Ok(s) => String::from(s.to_str().unwrap_or("")),
             Err(_) => return safe_jstring(&mut env, ""),
@@ -549,7 +541,7 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_getScriptlets(
     _class: JClass,
     domain: JString,
 ) -> jstring {
-    safe_jni!(std::ptr::null_mut(), {
+    safe_jni_str!(&mut env, "", {
         let domain_str = match env.get_string(&domain) {
             Ok(s) => String::from(s.to_str().unwrap_or("")),
             Err(_) => return safe_jstring(&mut env, ""),
@@ -645,7 +637,7 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_getShieldStats(
     mut env: JNIEnv,
     _class: JClass,
 ) -> jstring {
-    safe_jni!(std::ptr::null_mut(), {
+    safe_jni_str!(&mut env, "{}", {
         let core = get_core();
         let stats = core.get_stats();
 
@@ -718,7 +710,11 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_torRotateCircuit(
     control_port: jint,
     auth: JString,
 ) -> jstring {
-    safe_jni!(std::ptr::null_mut(), {
+    safe_jni_str!(&mut env, "{\"success\":false,\"error\":\"JNI panic\"}", {
+        if !(1..=65535).contains(&control_port) {
+            let res = serde_json::json!({ "success": false, "error": "Invalid control port" });
+            return safe_jstring(&mut env, &res.to_string());
+        }
         let auth_str = match env.get_string(&auth) {
             Ok(s) => String::from(s.to_str().unwrap_or("")),
             Err(_) => String::new(),
@@ -743,7 +739,11 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_torVerifyExitIp(
     _class: JClass,
     socks_port: jint,
 ) -> jstring {
-    safe_jni!(std::ptr::null_mut(), {
+    safe_jni_str!(&mut env, "{\"success\":false,\"error\":\"JNI panic\"}", {
+        if !(1..=65535).contains(&socks_port) {
+            let res = serde_json::json!({ "success": false, "error": "Invalid SOCKS port" });
+            return safe_jstring(&mut env, &res.to_string());
+        }
         let res = match azokle_core::TorController::verify_tor_exit(socks_port as u16) {
             Ok(info) => serde_json::json!({
                 "success": true,
@@ -773,7 +773,7 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_torResolveUrl(
     raw_input: JString,
     search_query_url: JString,
 ) -> jstring {
-    safe_jni!(std::ptr::null_mut(), {
+    safe_jni_str!(&mut env, "about:tor", {
         let input = match env.get_string(&raw_input) {
             Ok(s) => String::from(s.to_str().unwrap_or("")),
             Err(_) => return safe_jstring(&mut env, "about:tor"),
@@ -816,7 +816,7 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_dnsGetDoHEndpoint(
     _class: JClass,
     provider_name: JString,
 ) -> jstring {
-    safe_jni!(std::ptr::null_mut(), {
+    safe_jni_str!(&mut env, "", {
         let name = match env.get_string(&provider_name) {
             Ok(s) => String::from(s.to_str().unwrap_or("")),
             Err(_) => String::new(),
@@ -875,7 +875,7 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_permGet(
     perm_type_str: JString,
     is_private: jboolean,
 ) -> jstring {
-    safe_jni!(std::ptr::null_mut(), {
+    safe_jni_str!(&mut env, "PROMPT", {
         let o = match env.get_string(&origin) {
             Ok(s) => String::from(s.to_str().unwrap_or("")),
             Err(_) => return safe_jstring(&mut env, "PROMPT"),
@@ -942,7 +942,7 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_permGetSitePermiss
     origin: JString,
     is_private: jboolean,
 ) -> jstring {
-    safe_jni!(std::ptr::null_mut(), {
+    safe_jni_str!(&mut env, "{}", {
         let o = match env.get_string(&origin) {
             Ok(s) => String::from(s.to_str().unwrap_or("")),
             Err(_) => return safe_jstring(&mut env, "{}"),
@@ -960,7 +960,7 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_permGetAllCustomiz
     mut env: JNIEnv,
     _class: JClass,
 ) -> jstring {
-    safe_jni!(std::ptr::null_mut(), {
+    safe_jni_str!(&mut env, "[]", {
         let origins = get_core().permissions.get_all_customized_origins();
         let json = serde_json::to_string(&origins).unwrap_or_else(|_| "[]".to_string());
         safe_jstring(&mut env, &json)
@@ -973,7 +973,7 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_permExportJson(
     mut env: JNIEnv,
     _class: JClass,
 ) -> jstring {
-    safe_jni!(std::ptr::null_mut(), {
+    safe_jni_str!(&mut env, "{}", {
         let json = get_core().permissions.export_persistent_json();
         safe_jstring(&mut env, &json)
     })
@@ -1005,7 +1005,7 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_permRecordAudit(
     state_str: JString,
     is_private: jboolean,
 ) -> jstring {
-    safe_jni!(std::ptr::null_mut(), {
+    safe_jni_str!(&mut env, "null", {
         let o = match env.get_string(&origin) {
             Ok(s) => String::from(s.to_str().unwrap_or("")),
             Err(_) => String::new(),
@@ -1040,10 +1040,10 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_permGetAuditHistor
     limit: jint,
     offset: jint,
 ) -> jstring {
-    safe_jni!(std::ptr::null_mut(), {
+    safe_jni_str!(&mut env, "[]", {
         let list = get_core()
             .permissions
-            .get_audit_history(limit as usize, offset as usize);
+            .get_audit_history(limit.max(0) as usize, offset.max(0) as usize);
         let json = serde_json::to_string(&list).unwrap_or_else(|_| "[]".to_string());
         safe_jstring(&mut env, &json)
     })
@@ -1056,7 +1056,7 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_permGetAuditHistor
     _class: JClass,
     origin: JString,
 ) -> jstring {
-    safe_jni!(std::ptr::null_mut(), {
+    safe_jni_str!(&mut env, "[]", {
         let o = match env.get_string(&origin) {
             Ok(s) => String::from(s.to_str().unwrap_or("")),
             Err(_) => String::new(),
@@ -1090,7 +1090,7 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_historyRecordVisit
     url: JString,
     is_private: jboolean,
 ) -> jstring {
-    safe_jni!(std::ptr::null_mut(), {
+    safe_jni_str!(&mut env, "null", {
         let t = match env.get_string(&title) {
             Ok(s) => String::from(s.to_str().unwrap_or("")),
             Err(_) => String::new(),
@@ -1117,7 +1117,7 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_historyRecordTyped
     url: JString,
     is_private: jboolean,
 ) -> jstring {
-    safe_jni!(std::ptr::null_mut(), {
+    safe_jni_str!(&mut env, "null", {
         let t = match env.get_string(&title) {
             Ok(s) => String::from(s.to_str().unwrap_or("")),
             Err(_) => String::new(),
@@ -1169,12 +1169,12 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_historySearch(
     query: JString,
     limit: jint,
 ) -> jstring {
-    safe_jni!(std::ptr::null_mut(), {
+    safe_jni_str!(&mut env, "[]", {
         let q = match env.get_string(&query) {
             Ok(s) => String::from(s.to_str().unwrap_or("")),
             Err(_) => String::new(),
         };
-        let results = get_core().history.search(&q, limit as usize);
+        let results = get_core().history.search(&q, limit.max(0) as usize);
         let json = serde_json::to_string(&results).unwrap_or_else(|_| "[]".to_string());
         safe_jstring(&mut env, &json)
     })
@@ -1188,12 +1188,12 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_historySearchFrece
     query: JString,
     limit: jint,
 ) -> jstring {
-    safe_jni!(std::ptr::null_mut(), {
+    safe_jni_str!(&mut env, "[]", {
         let q = match env.get_string(&query) {
             Ok(s) => String::from(s.to_str().unwrap_or("")),
             Err(_) => String::new(),
         };
-        let results = get_core().history.search_frecency(&q, limit as usize);
+        let results = get_core().history.search_frecency(&q, limit.max(0) as usize);
         let json = serde_json::to_string(&results).unwrap_or_else(|_| "[]".to_string());
         safe_jstring(&mut env, &json)
     })
@@ -1206,8 +1206,8 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_historyGetTopFrece
     _class: JClass,
     limit: jint,
 ) -> jstring {
-    safe_jni!(std::ptr::null_mut(), {
-        let results = get_core().history.get_top_frecency(limit as usize);
+    safe_jni_str!(&mut env, "[]", {
+        let results = get_core().history.get_top_frecency(limit.max(0) as usize);
         let json = serde_json::to_string(&results).unwrap_or_else(|_| "[]".to_string());
         safe_jstring(&mut env, &json)
     })
@@ -1220,8 +1220,8 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_historyGetTopDomai
     _class: JClass,
     limit: jint,
 ) -> jstring {
-    safe_jni!(std::ptr::null_mut(), {
-        let results = get_core().history.get_top_domains(limit as usize);
+    safe_jni_str!(&mut env, "[]", {
+        let results = get_core().history.get_top_domains(limit.max(0) as usize);
         let json = serde_json::to_string(&results).unwrap_or_else(|_| "[]".to_string());
         safe_jstring(&mut env, &json)
     })
@@ -1233,7 +1233,7 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_historyGetGroupedT
     mut env: JNIEnv,
     _class: JClass,
 ) -> jstring {
-    safe_jni!(std::ptr::null_mut(), {
+    safe_jni_str!(&mut env, "{}", {
         let results = get_core().history.get_grouped_timeline();
         let json = serde_json::to_string(&results).unwrap_or_else(|_| "{}".to_string());
         safe_jstring(&mut env, &json)
@@ -1248,10 +1248,10 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_historyGetRecent(
     limit: jint,
     offset: jint,
 ) -> jstring {
-    safe_jni!(std::ptr::null_mut(), {
+    safe_jni_str!(&mut env, "[]", {
         let results = get_core()
             .history
-            .get_recent(limit as usize, offset as usize);
+            .get_recent(limit.max(0) as usize, offset.max(0) as usize);
         let json = serde_json::to_string(&results).unwrap_or_else(|_| "[]".to_string());
         safe_jstring(&mut env, &json)
     })
@@ -1329,7 +1329,7 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_historyExportJson(
     mut env: JNIEnv,
     _class: JClass,
 ) -> jstring {
-    safe_jni!(std::ptr::null_mut(), {
+    safe_jni_str!(&mut env, "[]", {
         let json = get_core().history.export_json();
         safe_jstring(&mut env, &json)
     })
@@ -1364,7 +1364,7 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_bookmarkAdd(
     parent_folder: JString,
     favicon_url: JString,
 ) -> jstring {
-    safe_jni!(std::ptr::null_mut(), {
+    safe_jni_str!(&mut env, "null", {
         let t = match env.get_string(&title) {
             Ok(s) => String::from(s.to_str().unwrap_or("")),
             Err(_) => String::new(),
@@ -1412,7 +1412,7 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_bookmarkCreateFold
     title: JString,
     parent_folder: JString,
 ) -> jstring {
-    safe_jni!(std::ptr::null_mut(), {
+    safe_jni_str!(&mut env, "null", {
         let t = match env.get_string(&title) {
             Ok(s) => String::from(s.to_str().unwrap_or("")),
             Err(_) => String::new(),
@@ -1481,7 +1481,7 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_bookmarkGetAll(
     mut env: JNIEnv,
     _class: JClass,
 ) -> jstring {
-    safe_jni!(std::ptr::null_mut(), {
+    safe_jni_str!(&mut env, "[]", {
         let items = get_core().bookmarks.get_all();
         let json = serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_string());
         safe_jstring(&mut env, &json)
@@ -1495,7 +1495,7 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_bookmarkSearch(
     _class: JClass,
     query: JString,
 ) -> jstring {
-    safe_jni!(std::ptr::null_mut(), {
+    safe_jni_str!(&mut env, "[]", {
         let q = match env.get_string(&query) {
             Ok(s) => String::from(s.to_str().unwrap_or("")),
             Err(_) => String::new(),
@@ -1512,7 +1512,7 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_bookmarkExportJson
     mut env: JNIEnv,
     _class: JClass,
 ) -> jstring {
-    safe_jni!(std::ptr::null_mut(), {
+    safe_jni_str!(&mut env, "[]", {
         let json = get_core().bookmarks.export_json();
         safe_jstring(&mut env, &json)
     })
@@ -1548,7 +1548,7 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_downloadCreate(
     total_bytes: jlong,
     mime_type: JString,
 ) -> jstring {
-    safe_jni!(std::ptr::null_mut(), {
+    safe_jni_str!(&mut env, "null", {
         let u = match env.get_string(&url) {
             Ok(s) => String::from(s.to_str().unwrap_or("")),
             Err(_) => String::new(),
@@ -1632,7 +1632,7 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_downloadGetAll(
     mut env: JNIEnv,
     _class: JClass,
 ) -> jstring {
-    safe_jni!(std::ptr::null_mut(), {
+    safe_jni_str!(&mut env, "[]", {
         let items = get_core().downloads.get_all();
         let json = serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_string());
         safe_jstring(&mut env, &json)
@@ -1668,7 +1668,7 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_downloadExtractFil
     content_disposition: JString,
     mime_type: JString,
 ) -> jstring {
-    safe_jni!(std::ptr::null_mut(), {
+    safe_jni_str!(&mut env, "download", {
         let u = match env.get_string(&url) {
             Ok(s) => String::from(s.to_str().unwrap_or("")),
             Err(_) => String::new(),
@@ -1711,7 +1711,7 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_settingsGetSearchE
     mut env: JNIEnv,
     _class: JClass,
 ) -> jstring {
-    safe_jni!(std::ptr::null_mut(), {
+    safe_jni_str!(&mut env, "azokle", {
         let engine = get_core().settings.get_search_engine();
         safe_jstring(&mut env, &engine)
     })
@@ -1739,7 +1739,7 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_settingsGetRecentS
     mut env: JNIEnv,
     _class: JClass,
 ) -> jstring {
-    safe_jni!(std::ptr::null_mut(), {
+    safe_jni_str!(&mut env, "[]", {
         let list = get_core().settings.get_recent_searches();
         let json = serde_json::to_string(&list).unwrap_or_else(|_| "[]".to_string());
         safe_jstring(&mut env, &json)
@@ -1779,7 +1779,7 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_settingsExportJson
     mut env: JNIEnv,
     _class: JClass,
 ) -> jstring {
-    safe_jni!(std::ptr::null_mut(), {
+    safe_jni_str!(&mut env, "{}", {
         let json = get_core().settings.export_json();
         safe_jstring(&mut env, &json)
     })
@@ -1820,7 +1820,7 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_tabOpen(
     group_id: JString,
     group_title: JString,
 ) -> jstring {
-    safe_jni!(std::ptr::null_mut(), {
+    safe_jni_str!(&mut env, "null", {
         let u = match env.get_string(&url) {
             Ok(s) => String::from(s.to_str().unwrap_or("")),
             Err(_) => String::new(),
@@ -1872,7 +1872,7 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_tabClose(
     _class: JClass,
     id: JString,
 ) -> jstring {
-    safe_jni!(std::ptr::null_mut(), {
+    safe_jni_str!(&mut env, "null", {
         let i = match env.get_string(&id) {
             Ok(s) => String::from(s.to_str().unwrap_or("")),
             Err(_) => return safe_jstring(&mut env, "null"),
@@ -1889,7 +1889,7 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_tabRestoreRecently
     mut env: JNIEnv,
     _class: JClass,
 ) -> jstring {
-    safe_jni!(std::ptr::null_mut(), {
+    safe_jni_str!(&mut env, "null", {
         let restored = get_core().tabs.restore_recently_closed();
         let json = serde_json::to_string(&restored).unwrap_or_else(|_| "null".to_string());
         safe_jstring(&mut env, &json)
@@ -1902,7 +1902,7 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_tabGetActive(
     mut env: JNIEnv,
     _class: JClass,
 ) -> jstring {
-    safe_jni!(std::ptr::null_mut(), {
+    safe_jni_str!(&mut env, "null", {
         let active = get_core().tabs.get_active_tab();
         let json = serde_json::to_string(&active).unwrap_or_else(|_| "null".to_string());
         safe_jstring(&mut env, &json)
@@ -1965,7 +1965,7 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_tabGetAll(
     mut env: JNIEnv,
     _class: JClass,
 ) -> jstring {
-    safe_jni!(std::ptr::null_mut(), {
+    safe_jni_str!(&mut env, "[]", {
         let tabs = get_core().tabs.get_all_tabs();
         let json = serde_json::to_string(&tabs).unwrap_or_else(|_| "[]".to_string());
         safe_jstring(&mut env, &json)
@@ -2012,7 +2012,7 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_tabExportJson(
     mut env: JNIEnv,
     _class: JClass,
 ) -> jstring {
-    safe_jni!(std::ptr::null_mut(), {
+    safe_jni_str!(&mut env, "{}", {
         let json = get_core().tabs.export_persistent_json();
         safe_jstring(&mut env, &json)
     })
@@ -2044,7 +2044,7 @@ pub extern "system" fn Java_com_azokle_search_core_AzokleCore_protocolDispatch(
     _class: JClass,
     envelope_json: JString,
 ) -> jstring {
-    safe_jni!(std::ptr::null_mut(), {
+    safe_jni_str!(&mut env, "{}", {
         let json_str = match env.get_string(&envelope_json) {
             Ok(s) => String::from(s.to_str().unwrap_or("")),
             Err(_) => return safe_jstring(&mut env, "{}"),

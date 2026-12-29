@@ -694,87 +694,83 @@ private fun DownloadItemRow(
                 DownloadStatus.DOWNLOADING -> {
                     Box(
                         modifier = Modifier
-                            .size(28.dp)
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                             .clip(CircleShape)
-                            .clickable(onClick = onPause),
+                            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onPause),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.Pause, contentDescription = "Pause", tint = colors.textPrimary, modifier = Modifier.size(15.dp))
+                        Icon(Icons.Default.Pause, contentDescription = "Pause", tint = colors.textPrimary, modifier = Modifier.size(16.dp))
                     }
-                    Spacer(modifier = Modifier.width(4.dp))
                     Box(
                         modifier = Modifier
-                            .size(28.dp)
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                             .clip(CircleShape)
-                            .clickable(onClick = onCancel),
+                            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onCancel),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.Close, contentDescription = "Cancel", tint = colors.statusDestructive, modifier = Modifier.size(15.dp))
+                        Icon(Icons.Default.Close, contentDescription = "Cancel", tint = colors.statusDestructive, modifier = Modifier.size(16.dp))
                     }
                 }
                 DownloadStatus.PAUSED -> {
                     Box(
                         modifier = Modifier
-                            .size(28.dp)
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                             .clip(CircleShape)
-                            .clickable(onClick = onResume),
+                            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onResume),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.PlayArrow, contentDescription = "Resume", tint = colors.actionPrimaryBg, modifier = Modifier.size(15.dp))
+                        Icon(Icons.Default.PlayArrow, contentDescription = "Resume", tint = colors.actionPrimaryBg, modifier = Modifier.size(16.dp))
                     }
-                    Spacer(modifier = Modifier.width(4.dp))
                     Box(
                         modifier = Modifier
-                            .size(28.dp)
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                             .clip(CircleShape)
-                            .clickable(onClick = onCancel),
+                            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onCancel),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.Close, contentDescription = "Cancel", tint = colors.statusDestructive, modifier = Modifier.size(15.dp))
+                        Icon(Icons.Default.Close, contentDescription = "Cancel", tint = colors.statusDestructive, modifier = Modifier.size(16.dp))
                     }
                 }
                 DownloadStatus.FAILED -> {
                     Box(
                         modifier = Modifier
-                            .size(28.dp)
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                             .clip(CircleShape)
-                            .clickable(onClick = onRetry),
+                            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onRetry),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Retry", tint = colors.actionPrimaryBg, modifier = Modifier.size(15.dp))
+                        Icon(Icons.Default.Refresh, contentDescription = "Retry", tint = colors.actionPrimaryBg, modifier = Modifier.size(16.dp))
                     }
-                    Spacer(modifier = Modifier.width(4.dp))
                     Box(
                         modifier = Modifier
-                            .size(28.dp)
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                             .clip(CircleShape)
-                            .clickable(onClick = onDelete),
+                            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onDelete),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.DeleteOutline, contentDescription = "Delete", tint = colors.textMuted, modifier = Modifier.size(15.dp))
+                        Icon(Icons.Default.DeleteOutline, contentDescription = "Delete", tint = colors.textMuted, modifier = Modifier.size(16.dp))
                     }
                 }
                 DownloadStatus.COMPLETED, DownloadStatus.CANCELLED -> {
                     if (item.status == DownloadStatus.COMPLETED) {
                         Box(
                             modifier = Modifier
-                                .size(28.dp)
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                                 .clip(CircleShape)
-                                .clickable(onClick = onShare),
+                                .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onShare),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Default.Share, contentDescription = "Share", tint = colors.textSecondary, modifier = Modifier.size(14.dp))
+                            Icon(Icons.Default.Share, contentDescription = "Share", tint = colors.textSecondary, modifier = Modifier.size(16.dp))
                         }
-                        Spacer(modifier = Modifier.width(4.dp))
                     }
                     Box(
                         modifier = Modifier
-                            .size(28.dp)
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                             .clip(CircleShape)
-                            .clickable(onClick = onDelete),
+                            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onDelete),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.DeleteOutline, contentDescription = "Delete", tint = colors.textMuted, modifier = Modifier.size(15.dp))
+                        Icon(Icons.Default.DeleteOutline, contentDescription = "Delete", tint = colors.textMuted, modifier = Modifier.size(16.dp))
                     }
                 }
             }

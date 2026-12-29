@@ -74,11 +74,14 @@ impl VaultCrypto {
             .map_err(|e| VaultCryptoError::KdfError(e.to_string()))?;
         let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
 
-        let mut key = rand::random::<[u8; 32]>();
-        argon2
-            .hash_password_into(passphrase.as_bytes(), salt, &mut key)
-            .map_err(|e| VaultCryptoError::KdfError(e.to_string()))?;
-        Ok(SecretKey::new(key))
+        let mut key = [0u8; 32];
+        if let Err(e) = argon2.hash_password_into(passphrase.as_bytes(), salt, &mut key) {
+            key.zeroize();
+            return Err(VaultCryptoError::KdfError(e.to_string()));
+        }
+        let secret = SecretKey::new(key);
+        key.zeroize();
+        Ok(secret)
     }
 
     /// Encrypts plaintext bytes using ChaCha20-Poly1305 authenticated encryption (AEAD).

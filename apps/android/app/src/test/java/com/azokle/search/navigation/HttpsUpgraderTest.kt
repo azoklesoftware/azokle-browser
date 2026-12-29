@@ -90,4 +90,13 @@ class HttpsUpgraderTest {
         HttpsUpgrader.clearSessionFailures()
         assertTrue(HttpsUpgrader.shouldUpgrade(rawUrl))
     }
+
+    @Test
+    fun testShouldUpgrade_cgnatLinkLocalAndIpv6PrivateAddressesExempt() {
+        assertFalse(HttpsUpgrader.shouldUpgrade("http://100.64.0.1/status"))
+        assertFalse(HttpsUpgrader.shouldUpgrade("http://169.254.169.254/latest/meta-data"))
+        assertFalse(HttpsUpgrader.shouldUpgrade("http://[::1]:8080/health"))
+        assertFalse(HttpsUpgrader.shouldUpgrade("http://[fc00::1]/router"))
+        assertFalse(HttpsUpgrader.shouldUpgrade("http://[fe80::1]/link"))
+    }
 }

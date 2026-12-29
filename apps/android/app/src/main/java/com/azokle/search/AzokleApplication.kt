@@ -33,11 +33,31 @@ import coil.decode.SvgDecoder
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.azokle.search.common.util.PreferencesManager
+import kotlinx.coroutines.launch
 
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
 class AzokleApplication : Application(), ImageLoaderFactory {
+    private val appScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
+    )
+
+    private val isMainProcessFlag: Boolean by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        try {
+            val currentProcess = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                getProcessName()
+            } else {
+                val pid = Process.myPid()
+                val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+                am?.runningAppProcesses?.find { it.pid == pid }?.processName ?: ""
+            }
+            currentProcess == packageName
+        } catch (e: Exception) {
+            android.util.Log.e("AzokleApplication", "Unable to resolve process name safely: ${e.message}")
+            false
+        }
+    }
     /**
      * Executes the new image loader operation.
      */
@@ -99,19 +119,28 @@ class AzokleApplication : Application(), ImageLoaderFactory {
         com.azokle.search.core.AzokleCore.initialize(this)
         com.azokle.search.adblock.AdBlockStats.init(this)
 
-        // Clean up any orphaned staged downloads left behind from abrupt crashes
-        try {
-            val stagingDir = java.io.File(cacheDir, "download_staging")
-            if (stagingDir.exists() && stagingDir.isDirectory) {
-                stagingDir.listFiles()?.forEach { it.delete() }
+        // Clean up orphaned staged downloads and warm encrypted vaults off the main thread
+        val appCtx = this
+        appScope.launch {
+            try {
+                val stagingDir = java.io.File(appCtx.cacheDir, "download_staging")
+                if (stagingDir.exists() && stagingDir.isDirectory) {
+                    stagingDir.listFiles()?.forEach { it.delete() }
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("AzokleApplication", "Failed cleaning staged downloads: ${e.message}")
             }
-        } catch (_: Exception) {}
+            try {
+                com.azokle.search.vault.PasswordVaultManager.init(appCtx)
+            } catch (e: Exception) {
+                android.util.Log.w("AzokleApplication", "Deferred password vault init failed: ${e.message}")
+            }
+        }
 
-        // Initialize History, Download, Tab & Password Vault systems
+        // Initialize History, Download, Tab & Enterprise policies
         com.azokle.search.history.HistoryManager.init(this)
         com.azokle.search.downloads.DownloadManager.init(this)
         com.azokle.search.tabs.TabManager.init(this)
-        com.azokle.search.vault.PasswordVaultManager.init(this)
         com.azokle.search.engine.EnterprisePolicyManager.init(this)
 
         // Automatically track active FragmentActivity for BiometricPrompt window binding
@@ -190,22 +219,9 @@ class AzokleApplication : Application(), ImageLoaderFactory {
     }
 
     /**
-     * Checks whether main process.
+     * Checks whether running in the main application process (cached, fail-closed).
      */
-    private fun isMainProcess(): Boolean {
-        return try {
-            val currentProcess = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                getProcessName()
-            } else {
-                val pid = Process.myPid()
-                val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-                am?.runningAppProcesses?.find { it.pid == pid }?.processName ?: ""
-            }
-            currentProcess == packageName
-        } catch (e: Exception) {
-            true
-        }
-    }
+    private fun isMainProcess(): Boolean = isMainProcessFlag
 
     companion object {
         /**

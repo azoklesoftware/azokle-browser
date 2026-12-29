@@ -65,15 +65,7 @@ object ExternalNavigationHandler {
      * Checks if an HTTP/HTTPS or market URI is a Google Play Store link.
      */
     fun isPlayStoreLink(uriStr: String?): Boolean {
-        if (uriStr.isNullOrBlank()) return false
-        val lower = uriStr.trim().lowercase()
-        return (lower.startsWith("market://") ||
-                lower.startsWith("https://play.google.com/") ||
-                lower.startsWith("http://play.google.com/") ||
-                lower.startsWith("https://market.android.com/") ||
-                lower.startsWith("http://market.android.com/") ||
-                lower.startsWith("https://play.app.goo.gl/") ||
-                lower.startsWith("http://play.app.goo.gl/"))
+        return UriClassifier.isPlayStoreUrl(uriStr)
     }
 
     /**
@@ -258,9 +250,18 @@ object ExternalNavigationHandler {
                    playStoreResult == ExternalAppLauncher.LaunchResult.FALLBACK_LOADED
         }
 
+        if (androidIntent == null) {
+            val safeFallback = IntentParser.sanitizeFallbackUrl(parsed.fallbackUrl)
+            if (safeFallback != null && session != null) {
+                Handler(Looper.getMainLooper()).post { session.loadUri(safeFallback) }
+                return true
+            }
+            return true
+        }
+
         return ExternalAppLauncher.launch(
             context = context,
-            intent = androidIntent ?: Intent(Intent.ACTION_VIEW, Uri.parse(uriStr)),
+            intent = androidIntent,
             fallbackUrl = parsed.fallbackUrl,
             session = session,
             showToastOnError = true

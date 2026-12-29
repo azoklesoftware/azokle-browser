@@ -73,7 +73,12 @@ class AzokleSelectionDelegate(
         val host = try { android.net.Uri.parse(uriStr).host ?: uriStr } catch (e: Exception) { uriStr }
 
         // Insecure origins are denied clipboard read access
-        if (scheme != "https" && !host.equals("localhost", true) && !host.equals("127.0.0.1", true)) {
+        val isTrustworthy = scheme == "https" ||
+            host.equals("localhost", true) ||
+            host.equals("127.0.0.1", true) ||
+            host.equals("::1", true) ||
+            (isTor && host.endsWith(".onion", ignoreCase = true))
+        if (!isTrustworthy) {
             return GeckoResult.fromValue(AllowOrDeny.DENY)
         }
 
@@ -206,14 +211,9 @@ class AzokleSelectionDelegate(
      * Handles on hide action events.
      */
     override fun onHideAction(session: GeckoSession, reason: Int) {
-        Log.i("AZOKLE_SELECTION", "onHideAction called with reason=$reason")
-        // Dismiss Compose floating selection menu when user dismisses or selection becomes invisible
-        if (reason == SelectionActionDelegate.HIDE_REASON_NO_SELECTION ||
-            reason == SelectionActionDelegate.HIDE_REASON_INVISIBLE_SELECTION) {
-            mainHandler.post {
-                Log.i("AZOKLE_SELECTION", "Posting onSelectionAction(null) on main thread")
-                onSelectionAction?.invoke(null)
-            }
+        mainHandler.removeCallbacksAndMessages(null)
+        mainHandler.post {
+            onSelectionAction?.invoke(null)
         }
     }
 }

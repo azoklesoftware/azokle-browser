@@ -50,13 +50,8 @@ data class HistoryItem(
         }
     }
 
-    val faviconUrl: String by lazy(LazyThreadSafetyMode.NONE) {
-        if (cleanHost.contains(".")) {
-            "https://www.google.com/s2/favicons?domain=$cleanHost&sz=128"
-        } else {
-            ""
-        }
-    }
+    // Do not query third-party Google S2 endpoints with user browsing history domains; FaviconImage renders local monograms cleanly
+    val faviconUrl: String = ""
 
     val formattedTime: String by lazy(LazyThreadSafetyMode.NONE) {
         try {

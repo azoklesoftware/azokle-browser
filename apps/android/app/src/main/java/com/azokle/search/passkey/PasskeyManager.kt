@@ -67,7 +67,7 @@ object PasskeyManager {
                     )
                 }
 
-                Log.i(TAG, "Passkey created successfully for $effectiveRpId ($effectiveUserName)")
+                Log.i(TAG, "Passkey created successfully")
                 PasskeyAuthResult.Success(responseJson)
             } else {
                 PasskeyAuthResult.Error("Unsupported credential response type")
@@ -113,7 +113,7 @@ object PasskeyManager {
                     )
                 }
 
-                Log.i(TAG, "Passkey assertion signed successfully for $rpId")
+                Log.i(TAG, "Passkey assertion signed successfully")
                 PasskeyAuthResult.Success(responseJson)
             } else {
                 PasskeyAuthResult.Error("Unsupported assertion response type")

@@ -48,7 +48,7 @@ impl Default for SearchApiClient {
     fn default() -> Self {
         Self::new(
             Arc::new(SovereignHttpClient::default()),
-            "http://search.azokle.com",
+            "https://search.azokle.com",
         )
     }
 }

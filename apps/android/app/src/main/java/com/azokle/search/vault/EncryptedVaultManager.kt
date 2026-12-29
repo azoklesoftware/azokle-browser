@@ -90,41 +90,13 @@ class EncryptedVaultManager(context: Context) {
          * Fails closed without deleting user data or falling back to unencrypted plaintext (H-7).
          */
         private fun createEncryptedPrefs(context: Context): SharedPreferences {
-            var lastException: Exception? = null
-            for (attempt in 1..3) {
-                try {
-                    val masterKey = MasterKey.Builder(context)
-                        .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-                        .build()
-
-                    val p = EncryptedSharedPreferences.create(
-                        context,
-                        PREFS_FILE,
-                        masterKey,
-                        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-                        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-                    )
-                    isEncryptedStoreActive = true
-                    return p
-                } catch (e: Exception) {
-                    lastException = e
-                    android.util.Log.w("EncryptedVaultManager", "Keystore init attempt $attempt/3 failed: ${e.message}")
-                    try {
-                        Thread.sleep(50L * attempt)
-                    } catch (_: InterruptedException) {
-                        Thread.currentThread().interrupt()
-                    }
-                }
-            }
-
-            // FAIL CLOSED (H-7): Do NOT delete the Keystore master key, do NOT delete PREFS_FILE,
-            // and NEVER fall back to plaintext SharedPreferences.
-            android.util.Log.e(
-                "EncryptedVaultManager",
-                "Keystore unavailable. Preserving encrypted vault without deletion or plaintext fallback: ${lastException?.message}"
+            val res = com.azokle.search.core.EncryptedPrefsFactory.create(
+                context = context,
+                fileName = PREFS_FILE,
+                logTag = "EncryptedVaultManager"
             )
-            isEncryptedStoreActive = false
-            return context.getSharedPreferences("${PREFS_FILE}_locked_dummy", Context.MODE_PRIVATE)
+            isEncryptedStoreActive = res.isEncrypted
+            return res.prefs
         }
     }
 

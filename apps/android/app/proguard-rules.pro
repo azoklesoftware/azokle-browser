@@ -2,11 +2,8 @@
 # Azokle Browser - High-Efficiency R8 Optimization & ProGuard Rules
 # ==============================================================================
 
-# 1. Aggressive R8 Optimization & Code Shrinking Passes
--optimizationpasses 5
+# 1. R8 Optimization & Package Repackaging
 -allowaccessmodification
--overloadaggressively
--mergeinterfacesaggressively
 -repackageclasses 'com.azokle.search.obf'
 
 # 2. Critical Attributes for Stacktraces, Coroutines, and JNI
@@ -22,8 +19,7 @@
 
 # 4. Azokle Core Rust Engine Bridge (libazokle_core.so)
 -keepclassmembers class com.azokle.search.core.AzokleCore {
-    public static native <methods>;
-    public static <methods>;
+    native <methods>;
 }
 
 # 5. Embedded Tor Onion Daemon & JNI Bridge (libtor.so)
@@ -45,11 +41,12 @@
     <init>(...);
 }
 
-# 8. Release Log Call Stripping (Eliminates verbose & debug log overhead)
+# 8. Release Log Call Stripping (Eliminates verbose, debug & info log PII overhead)
 -assumenosideeffects class android.util.Log {
     public static boolean isLoggable(java.lang.String, int);
     public static int v(...);
     public static int d(...);
+    public static int i(...);
 }
 
 # 9. Suppress Warnings for Optional Reflection / Stubs

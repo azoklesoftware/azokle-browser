@@ -52,7 +52,9 @@ object DownloadManager {
     val downloads: StateFlow<List<DownloadItem>> = _downloads.asStateFlow()
 
     private val activeJobs = java.util.concurrent.ConcurrentHashMap<String, Job>()
-    private val scope = CoroutineScope(Dispatchers.IO)
+    private val scope = CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+    @Volatile
+    private var saveHistoryJob: Job? = null
     private var isInitialized = false
 
     // AZK-LOW-03: HTTP Request Headers permitted to be forwarded for resumed downloads.
@@ -400,27 +402,21 @@ object DownloadManager {
                         } catch (_: Exception) {}
                     }
 
-                    val socksPort = com.azokle.search.tor.TorCircuitManager.socksPort.takeIf { it > 0 } ?: 9050
-                    val socksProxy = java.net.Proxy(
-                        java.net.Proxy.Type.SOCKS,
-                        java.net.InetSocketAddress.createUnresolved("127.0.0.1", socksPort)
-                    )
-                    okhttp3.OkHttpClient.Builder()
-                        .proxy(socksProxy)
-                        .dns(com.azokle.search.tor.TorRemoteDns)
+                    com.azokle.search.core.DnsOverHttpsManager.getTorAwareClient(
+                        forceTor = true,
+                        followRedirects = true
+                    ).newBuilder()
                         .connectTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
                         .readTimeout(60, java.util.concurrent.TimeUnit.SECONDS)
-                        .followRedirects(true)
                         .followSslRedirects(true)
                         .build()
                 } else {
-                    // AZK-VULN-01: Clearnet OkHttpClient with ClearnetSafeDns to block private/loopback/metadata SSRF
-                    // and DNS rebinding across all connections and followed redirects!
-                    okhttp3.OkHttpClient.Builder()
-                        .dns(ClearnetSafeDns)
+                    com.azokle.search.core.DnsOverHttpsManager.getTorAwareClient(
+                        forceTor = false,
+                        followRedirects = true
+                    ).newBuilder()
                         .connectTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
                         .readTimeout(45, java.util.concurrent.TimeUnit.SECONDS)
-                        .followRedirects(true)
                         .followSslRedirects(true)
                         .build()
                 }
@@ -620,9 +616,28 @@ object DownloadManager {
     fun clearAllHistory(context: Context) {
         activeJobs.values.forEach { it.cancel() }
         activeJobs.clear()
+        saveHistoryJob?.cancel()
         _downloads.value = emptyList()
         com.azokle.search.history.AzokleHistoryDatabase.getInstance(context).clearDownloads()
         saveHistory(context)
+    }
+
+    /**
+     * Synchronously cancels all downloads, pending save jobs, and deletes download history records without spawning an async save.
+     */
+    fun clearAllSync(context: Context) {
+        activeJobs.values.forEach { it.cancel() }
+        activeJobs.clear()
+        saveHistoryJob?.cancel()
+        saveHistoryJob = null
+        _downloads.value = emptyList()
+        com.azokle.search.history.AzokleHistoryDatabase.getInstance(context).clearDownloads()
+        try {
+            val file = File(context.filesDir, DOWNLOADS_FILE)
+            if (file.exists()) com.azokle.search.incineration.DataBurnEngine.shredFile(file)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed deleting downloads backup synchronously: ${e.message}")
+        }
     }
 
     /**
@@ -635,25 +650,8 @@ object DownloadManager {
             if (privateDir.exists()) {
                 val files = privateDir.listFiles() ?: emptyArray()
                 for (f in files) {
-                    try {
-                        if (f.isFile) {
-                            val len = f.length()
-                            if (len > 0) {
-                                FileOutputStream(f).use { out ->
-                                    val zeroes = ByteArray(8192)
-                                    var remaining = len
-                                    while (remaining > 0) {
-                                        val writeLen = minOf(remaining, zeroes.size.toLong()).toInt()
-                                        out.write(zeroes, 0, writeLen)
-                                        remaining -= writeLen
-                                    }
-                                    out.flush()
-                                }
-                            }
-                            f.delete()
-                        }
-                    } catch (e: Exception) {
-                        f.delete()
+                    if (f.isFile) {
+                        com.azokle.search.incineration.DataBurnEngine.shredFile(f)
                     }
                 }
                 privateDir.delete()
@@ -844,7 +842,8 @@ object DownloadManager {
      * Persists history to storage.
      */
     private fun saveHistory(context: Context) {
-        scope.launch {
+        saveHistoryJob?.cancel()
+        saveHistoryJob = scope.launch {
             try {
                 val db = com.azokle.search.history.AzokleHistoryDatabase.getInstance(context)
                 val standardList = _downloads.value.take(200).filter { !it.isPrivate && !it.isTor }

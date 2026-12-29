@@ -16,12 +16,9 @@
 
 package com.azokle.search.engine
 
-import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.view.ViewGroup
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -30,15 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.content.ContextCompat
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import android.content.pm.PackageManager
 import com.azokle.search.permissions.SitePermissionRequest
-import com.azokle.search.permissions.SitePermissionState
-import com.azokle.search.permissions.SitePermissionType
-import com.azokle.search.permissions.SitePermissionsManager
 import com.azokle.search.media.GeckoMediaSessionBridge
 import com.azokle.search.media.MediaPlaybackManager
 import com.azokle.search.tabs.TabManager
@@ -51,13 +40,9 @@ import com.azokle.search.engine.delegates.AzokleNavigationDelegate
 import com.azokle.search.engine.delegates.AzoklePermissionDelegate
 import com.azokle.search.engine.delegates.AzokleProgressDelegate
 import com.azokle.search.engine.delegates.AzokleScrollDelegate
-import com.azokle.search.common.util.UrlHelper
-import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSession.ProgressDelegate.SecurityInformation
-import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.GeckoView
-import org.mozilla.geckoview.SlowScriptResponse
 
 data class DownloadConfirmationPayload(
     val url: String,
@@ -295,18 +280,12 @@ fun GeckoBrowserView(
                 )
 
                 // 7. Prompt Delegate (JavaScript alerts, confirms, prompts, HTTP Auth, Popups, Form Controls)
+                // AzokleNavigationDelegate.onNewSession owns popup tab/session creation; omit onPopupRequested to avoid duplicate tabs
                 session.promptDelegate = GeckoPromptDelegateImpl(
                     context = context,
                     isPrivate = isPrivate,
                     isTor = isTor,
-                    hasRecentUserInteraction = { this@apply.hasRecentUserInteraction() },
-                    onPopupRequested = { targetUri ->
-                        val scheme = UrlHelper.extractScheme(targetUri)
-                        val dangerousSchemes = setOf("file", "content", "chrome", "resource", "javascript", "data")
-                        if (scheme == null || scheme !in dangerousSchemes) {
-                            onNewWindowRequested(targetUri)
-                        }
-                    }
+                    hasRecentUserInteraction = { this@apply.hasRecentUserInteraction() }
                 )
 
                 // 8. Selection Action Delegate (Floating Context Menu: Copy, Cut, Paste, Select All, Share, Web Search)
@@ -356,7 +335,9 @@ fun GeckoBrowserView(
                     if (session.isOpen) {
                         session.setFocused(true)
                     }
-                } catch (e: Exception) {}
+                } catch (e: Exception) {
+                    android.util.Log.w("GeckoBrowserView", "Failed focusing GeckoSession: ${e.message}")
+                }
 
                 swipeRefresh.targetNestedGeckoView = this
 
@@ -394,7 +375,20 @@ fun GeckoBrowserView(
         },
         onRelease = { swipeRefresh ->
             try {
+                swipeRefresh.removeCallbacks(null)
+                (session.progressDelegate as? com.azokle.search.engine.delegates.AzokleProgressDelegate)?.release()
                 (session.promptDelegate as? GeckoPromptDelegateImpl)?.dismissAllPendingDialogs()
+                (session.selectionActionDelegate as? AzokleSelectionDelegate)?.onSelectionAction = null
+                session.navigationDelegate = null
+                session.progressDelegate = null
+                session.contentDelegate = null
+                session.contentBlockingDelegate = null
+                session.scrollDelegate = null
+                session.historyDelegate = null
+                session.permissionDelegate = null
+                session.promptDelegate = null
+                session.selectionActionDelegate = null
+                session.mediaSessionDelegate = null
                 swipeRefresh.targetNestedGeckoView = null
                 for (i in 0 until swipeRefresh.childCount) {
                     val child = swipeRefresh.getChildAt(i)
@@ -407,10 +401,12 @@ fun GeckoBrowserView(
                 if (tabId == null) {
                     try {
                         session.close()
-                    } catch (e: Exception) {}
+                    } catch (e: Exception) {
+                        android.util.Log.w("GeckoBrowserView", "Failed closing ephemeral session: ${e.message}")
+                    }
                 }
             } catch (e: Exception) {
-                // Ignore transient release errors safely
+                android.util.Log.w("GeckoBrowserView", "Release cleanup error: ${e.message}")
             }
         },
         modifier = Modifier

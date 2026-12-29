@@ -376,7 +376,7 @@ private fun ConnectedCircuitContent(
                 icon = Icons.Outlined.Smartphone,
                 tag = "CLIENT",
                 title = "This Device",
-                subtitle = "SOCKS5 127.0.0.1:9050",
+                subtitle = "SOCKS5 127.0.0.1:${TorCircuitManager.socksPort}",
                 isLast = false
             )
 

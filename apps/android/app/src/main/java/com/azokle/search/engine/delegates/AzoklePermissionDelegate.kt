@@ -91,10 +91,8 @@ class AzoklePermissionDelegate(
         }
 
         // 3. Storage Access API: strictly deny on Tor; evaluate or prompt outside Tor
-        if (permRequest.permission == GeckoSession.PermissionDelegate.PERMISSION_STORAGE_ACCESS) {
-            if (isTor) {
-                return GeckoResult.fromValue(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY)
-            }
+        if (permRequest.permission == GeckoSession.PermissionDelegate.PERMISSION_STORAGE_ACCESS && isTor) {
+            return GeckoResult.fromValue(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY)
         }
 
         // 4. Deny all sensors & permissions on insecure HTTP origins (except localhost/testing and Tor onion)
@@ -115,19 +113,10 @@ class AzoklePermissionDelegate(
         val mappedType = when (permRequest.permission) {
             GeckoSession.PermissionDelegate.PERMISSION_GEOLOCATION -> SitePermissionType.GEOLOCATION
             GeckoSession.PermissionDelegate.PERMISSION_DESKTOP_NOTIFICATION -> SitePermissionType.NOTIFICATIONS
-            GeckoSession.PermissionDelegate.PERMISSION_MEDIA_KEY_SYSTEM_ACCESS -> SitePermissionType.MEDIA_KEY_SYSTEM
             GeckoSession.PermissionDelegate.PERMISSION_PERSISTENT_STORAGE -> SitePermissionType.PERSISTENT_STORAGE
-            GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_AUDIBLE -> SitePermissionType.AUTOPLAY
+            GeckoSession.PermissionDelegate.PERMISSION_STORAGE_ACCESS -> SitePermissionType.STORAGE_ACCESS
             GeckoSession.PermissionDelegate.PERMISSION_XR -> SitePermissionType.VR_AR
             else -> null
-        }
-
-        if (mappedType == SitePermissionType.MEDIA_KEY_SYSTEM) {
-            return if (isTor) {
-                GeckoResult.fromValue(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY)
-            } else {
-                GeckoResult.fromValue(GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW)
-            }
         }
 
         // Hard-deny persistent storage in Private / Tor mode

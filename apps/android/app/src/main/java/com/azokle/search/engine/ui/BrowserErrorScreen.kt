@@ -218,8 +218,8 @@ fun BrowserErrorScreen(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = ripple(bounded = true, color = primaryTextColor.copy(alpha = 0.15f)),
                         onClick = {
-                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            clipboard.setPrimaryClip(ClipData.newPlainText("Error Code", error.errorCode))
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            clipboard?.setPrimaryClip(ClipData.newPlainText("Error Code", error.errorCode))
                             Toast.makeText(context, "Copied: ${error.errorCode}", Toast.LENGTH_SHORT).show()
                         }
                     )

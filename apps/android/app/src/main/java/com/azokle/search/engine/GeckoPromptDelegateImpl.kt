@@ -37,6 +37,7 @@ import android.widget.Toast
 import com.azokle.search.common.util.UrlHelper
 import com.azokle.search.navigation.NavigationSecurity
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import kotlinx.coroutines.launch
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.Autocomplete
 import org.mozilla.geckoview.GeckoResult
@@ -69,6 +70,7 @@ class GeckoPromptDelegateImpl(
 ) : GeckoSession.PromptDelegate {
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val promptScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
     private val activeDialogs = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<Dialog, Boolean>()))
 
     companion object {
@@ -76,20 +78,22 @@ class GeckoPromptDelegateImpl(
     }
 
     /**
-     * Dismisses and clears all pending modal dialogs associated with this session.
-     * Must be invoked during tab switching, session detachment, or incinerate/burn operations.
+     * Dismisses and clears all pending modal dialogs and queued prompts associated with this session.
+     * Uses dialog.cancel() so each dialog's OnCancelListener completes its pending GeckoResult safely.
      */
     fun dismissAllPendingDialogs() {
+        mainHandler.removeCallbacksAndMessages(null)
         synchronized(activeDialogs) {
-            val iterator = activeDialogs.iterator()
-            while (iterator.hasNext()) {
-                val dialog = iterator.next()
+            val snapshot = activeDialogs.toList()
+            activeDialogs.clear()
+            for (dialog in snapshot) {
                 try {
                     if (dialog.isShowing) {
-                        dialog.dismiss()
+                        dialog.cancel()
                     }
-                } catch (_: Throwable) {}
-                iterator.remove()
+                } catch (e: Throwable) {
+                    Log.w(TAG, "Failed cancelling pending dialog: ${e.message}")
+                }
             }
         }
     }
@@ -727,24 +731,15 @@ class GeckoPromptDelegateImpl(
         prompt: PopupPrompt
     ): GeckoResult<PromptResponse>? {
         val targetUri = prompt.targetUri ?: ""
-        val isUserInitiated = hasRecentUserInteraction?.invoke() ?: true
-        if (!isUserInitiated) {
-            Log.w(TAG, "Blocked automated drive-by popup: $targetUri")
+        if (!shouldAllowPopup(targetUri)) {
+            Log.w(TAG, "Blocked automated or unsafe scheme popup")
             return GeckoResult.fromValue(prompt.dismiss())
         }
 
-        if (targetUri.isNotBlank()) {
-            val scheme = UrlHelper.extractScheme(targetUri)?.lowercase()
-            if (scheme != null && NavigationSecurity.isForbiddenWebScheme(scheme)) {
-                Log.w(TAG, "Blocked dangerous scheme popup: $targetUri")
-                return GeckoResult.fromValue(prompt.dismiss())
-            }
-        }
-
-        // Notify UI to open the requested URL as a new tab / window
-        if (targetUri.isNotBlank()) {
+        // Optional external popup hook (e.g. PwaActivity opening out-of-scope links in MainActivity)
+        if (targetUri.isNotBlank() && onPopupRequested != null) {
             mainHandler.post {
-                onPopupRequested?.invoke(targetUri)
+                onPopupRequested.invoke(targetUri)
             }
         }
 
@@ -759,13 +754,11 @@ class GeckoPromptDelegateImpl(
         prompt: RedirectPrompt
     ): GeckoResult<PromptResponse>? {
         val targetUri = prompt.targetUri ?: ""
-        if (targetUri.isNotBlank()) {
-            val scheme = UrlHelper.extractScheme(targetUri)?.lowercase()
-            if (scheme != null && NavigationSecurity.isForbiddenWebScheme(scheme)) {
-                return GeckoResult.fromValue(prompt.confirm(AllowOrDeny.DENY))
-            }
+        return if (shouldAllowRedirect(targetUri)) {
+            GeckoResult.fromValue(prompt.confirm(AllowOrDeny.ALLOW))
+        } else {
+            GeckoResult.fromValue(prompt.confirm(AllowOrDeny.DENY))
         }
-        return GeckoResult.fromValue(prompt.confirm(AllowOrDeny.ALLOW))
     }
 
     /**
@@ -821,7 +814,7 @@ class GeckoPromptDelegateImpl(
         session: GeckoSession,
         request: AutocompleteRequest<Autocomplete.LoginSaveOption>
     ): GeckoResult<PromptResponse>? {
-        if (isTor || isPrivate) {
+        if (!isCredentialStoragePermitted()) {
             // Strictly zero persistent credential caching in Tor or Private sessions
             return GeckoResult.fromValue(request.dismiss())
         }
@@ -831,12 +824,12 @@ class GeckoPromptDelegateImpl(
         val username = entry.username ?: ""
         val rawOrigin = entry.origin ?: ""
         val cleanOrigin = com.azokle.search.vault.OriginMatcher.toCanonicalOrigin(rawOrigin).ifEmpty { rawOrigin }
-        val isUpdate = isUpdateLoginPrompt(cleanOrigin, username)
 
         val result = GeckoResult<PromptResponse>()
         mainHandler.post {
             val activity = unwrapActivity(context)
             if (isActivityUsable(activity)) {
+                val isUpdate = isUpdateLoginPrompt(cleanOrigin, username)
                 val title = if (isUpdate) "Update Password" else "Save Password"
                 val positiveLabel = if (isUpdate) "Update" else "Save"
                 val negativeLabel = if (isUpdate) "Cancel" else "Never"
@@ -857,7 +850,10 @@ class GeckoPromptDelegateImpl(
                     .setTitle(title)
                     .setMessage(message)
                     .setPositiveButton(positiveLabel) { _, _ ->
-                        com.azokle.search.vault.PasswordVaultManager.saveLogin(cleanOrigin, username, entry.password ?: "")
+                        val password = entry.password ?: ""
+                        promptScope.launch {
+                            com.azokle.search.vault.PasswordVaultManager.saveLogin(cleanOrigin, username, password)
+                        }
                         result.complete(request.confirm(option))
                     }
                     .setNegativeButton(negativeLabel) { _, _ ->

@@ -107,13 +107,18 @@ import java.util.Locale
  * Copies sensitive credentials to the system clipboard with Android 13+ EXTRA_IS_SENSITIVE
  * concealment and an automated 45-second RAM/clipboard wiping watchdog.
  */
+private val clipboardClearScope = CoroutineScope(
+    kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate
+)
+
 internal fun copySensitiveToClipboard(
     context: Context,
     label: String,
     content: String,
-    coroutineScope: CoroutineScope
+    @Suppress("UNUSED_PARAMETER") coroutineScope: CoroutineScope
 ) {
-    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    val appCtx = context.applicationContext ?: context
+    val cm = appCtx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
     val clip = ClipData.newPlainText(label, content)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         val extras = PersistableBundle().apply {
@@ -123,7 +128,8 @@ internal fun copySensitiveToClipboard(
     }
     cm.setPrimaryClip(clip)
 
-    coroutineScope.launch {
+    // Process-scoped delay so navigating away from PasswordManagerScreen does not cancel clipboard clearing
+    clipboardClearScope.launch {
         delay(45_000L)
         try {
             val currentClip = cm.primaryClip

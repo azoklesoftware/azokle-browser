@@ -56,24 +56,32 @@ object SovereignKeyStore {
         val hasStrongBox = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
                 context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
 
-        val builder = KeyGenParameterSpec.Builder(
-            MASTER_KEY_ALIAS,
-            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
-        )
-            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-            .setKeySize(256)
-            .setRandomizedEncryptionRequired(true)
+        fun buildSpec(useStrongBox: Boolean): KeyGenParameterSpec {
+            val builder = KeyGenParameterSpec.Builder(
+                MASTER_KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .setRandomizedEncryptionRequired(true)
 
-        if (hasStrongBox && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            try {
+            if (useStrongBox && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 builder.setIsStrongBoxBacked(true)
-            } catch (e: Throwable) {
-                // TEE fallback if StrongBox initialization fails
+            }
+            return builder.build()
+        }
+
+        if (hasStrongBox) {
+            try {
+                keyGenerator.init(buildSpec(useStrongBox = true))
+                return keyGenerator.generateKey()
+            } catch (_: Throwable) {
+                // Fall back to standard hardware-backed TEE Keystore if StrongBox is unavailable or busy
             }
         }
 
-        keyGenerator.init(builder.build())
+        keyGenerator.init(buildSpec(useStrongBox = false))
         return keyGenerator.generateKey()
     }
 
@@ -116,5 +124,95 @@ object SovereignKeyStore {
         cipher.init(Cipher.DECRYPT_MODE, key, spec)
 
         return cipher.doFinal(ciphertext)
+    }
+}
+
+/**
+ * Shared fail-closed factory for Jetpack EncryptedSharedPreferences without main-thread sleep stalls
+ * or unencrypted disk fallback XML files.
+ */
+@Suppress("DEPRECATION")
+object EncryptedPrefsFactory {
+    data class OpenResult(
+        val prefs: android.content.SharedPreferences,
+        val isEncrypted: Boolean
+    )
+
+    fun create(
+        context: Context,
+        fileName: String,
+        logTag: String,
+        onMigratedPrefs: ((android.content.SharedPreferences) -> Unit)? = null
+    ): OpenResult {
+        val appContext = context.applicationContext ?: context
+        return try {
+            val masterKey = androidx.security.crypto.MasterKey.Builder(appContext)
+                .setKeyScheme(androidx.security.crypto.MasterKey.KeyScheme.AES256_GCM)
+                .build()
+            val encPrefs = androidx.security.crypto.EncryptedSharedPreferences.create(
+                appContext,
+                fileName,
+                masterKey,
+                androidx.security.crypto.EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                androidx.security.crypto.EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+            )
+            onMigratedPrefs?.invoke(encPrefs)
+            OpenResult(encPrefs, isEncrypted = true)
+        } catch (e: Exception) {
+            android.util.Log.e(logTag, "Keystore unavailable ($fileName); remaining in RAM-only fail-closed mode: ${e.message}")
+            OpenResult(InMemorySharedPreferences(), isEncrypted = false)
+        }
+    }
+}
+
+/**
+ * Ephemeral in-memory SharedPreferences used strictly as a fail-closed fallback when Android Keystore is unavailable.
+ */
+class InMemorySharedPreferences : android.content.SharedPreferences {
+    private val map = java.util.concurrent.ConcurrentHashMap<String, Any?>()
+    private val listeners = java.util.concurrent.CopyOnWriteArraySet<android.content.SharedPreferences.OnSharedPreferenceChangeListener>()
+
+    override fun getAll(): MutableMap<String, *> = HashMap(map)
+    override fun getString(key: String?, defValue: String?): String? = (map[key] as? String) ?: defValue
+    @Suppress("UNCHECKED_CAST")
+    override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? = (map[key] as? Set<String>)?.toMutableSet() ?: defValues
+    override fun getInt(key: String?, defValue: Int): Int = (map[key] as? Int) ?: defValue
+    override fun getLong(key: String?, defValue: Long): Long = (map[key] as? Long) ?: defValue
+    override fun getFloat(key: String?, defValue: Float): Float = (map[key] as? Float) ?: defValue
+    override fun getBoolean(key: String?, defValue: Boolean): Boolean = (map[key] as? Boolean) ?: defValue
+    override fun contains(key: String?): Boolean = key != null && map.containsKey(key)
+
+    override fun edit(): android.content.SharedPreferences.Editor = object : android.content.SharedPreferences.Editor {
+        private val pending = HashMap<String, Any?>()
+        private var clearRequested = false
+        override fun putString(key: String?, value: String?) = apply { if (key != null) pending[key] = value }
+        override fun putStringSet(key: String?, values: MutableSet<String>?) = apply { if (key != null) pending[key] = values?.toSet() }
+        override fun putInt(key: String?, value: Int) = apply { if (key != null) pending[key] = value }
+        override fun putLong(key: String?, value: Long) = apply { if (key != null) pending[key] = value }
+        override fun putFloat(key: String?, value: Float) = apply { if (key != null) pending[key] = value }
+        override fun putBoolean(key: String?, value: Boolean) = apply { if (key != null) pending[key] = value }
+        override fun remove(key: String?) = apply { if (key != null) pending[key] = null }
+        override fun clear() = apply { clearRequested = true; pending.clear() }
+        override fun commit(): Boolean { apply(); return true }
+        override fun apply() {
+            val changed = mutableListOf<String>()
+            if (clearRequested) {
+                changed.addAll(map.keys)
+                map.clear()
+            }
+            for ((k, v) in pending) {
+                if (v == null) map.remove(k) else map[k] = v
+                changed.add(k)
+            }
+            changed.forEach { k -> listeners.forEach { it.onSharedPreferenceChanged(this@InMemorySharedPreferences, k) } }
+        }
+    }
+
+    override fun registerOnSharedPreferenceChangeListener(listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener?) {
+        if (listener != null) listeners.add(listener)
+    }
+
+    override fun unregisterOnSharedPreferenceChangeListener(listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener?) {
+        if (listener != null) listeners.remove(listener)
     }
 }

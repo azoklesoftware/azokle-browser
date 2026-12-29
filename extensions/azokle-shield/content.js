@@ -107,7 +107,7 @@
             for (var i = 0; i < adBadges.length; i++) {
                 var el = adBadges[i];
                 if (el && el.style.display !== 'none') {
-                    var container = el.closest('[data-ad-slot], [data-ad-client], .ad-container, .advertisement') || el;
+                    var container = el.closest('[data-ad-slot], [data-ad-client]') || el;
                     container.style.setProperty('display', 'none', 'important');
                 }
             }
@@ -143,6 +143,10 @@
             }
         });
         domObserver.observe(document.documentElement || document, { childList: true, subtree: true });
+        // Disconnect bounded procedural observer after initial hydration window
+        setTimeout(function() {
+            try { domObserver.disconnect(); } catch(e) {}
+        }, 15000);
     } catch(e) {}
 
     try {
@@ -238,7 +242,9 @@
         if (articleDispatched || !document || !document.body) return;
 
         try {
-            var articleRoot = document.querySelector('article, [itemprop="articleBody"], main, .article-content, .post-content, .entry-content, [role="main"]') || document.body;
+            var hasArticleSignal = !!(document.querySelector('article, [itemprop="articleBody"], meta[property="og:type"][content*="article" i]'));
+            if (!hasArticleSignal) return;
+            var articleRoot = document.querySelector('article, [itemprop="articleBody"], main, .article-content, .post-content, .entry-content, [role="main"]');
             if (!articleRoot) return;
 
             // Extract Title

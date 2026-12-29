@@ -131,9 +131,6 @@ val syncSharedAssets = tasks.register<Sync>("syncSharedAssets") {
     from(file("../../../data/filters")) {
         into("adblock")
     }
-    from(file("../../../data/filters")) {
-        into("data/filters")
-    }
     from(file("../../../extensions")) {
         into("extensions")
     }
@@ -219,23 +216,41 @@ tasks.register("generateSbom") {
     group = "reporting"
     notCompatibleWithConfigurationCache("Resolves classpath configurations dynamically")
     doLast {
+        fun escapeJson(value: String): String = buildString(value.length + 8) {
+            for (ch in value) {
+                when (ch) {
+                    '\\' -> append("\\\\")
+                    '"' -> append("\\\"")
+                    '\b' -> append("\\b")
+                    '\u000C' -> append("\\f")
+                    '\n' -> append("\\n")
+                    '\r' -> append("\\r")
+                    '\t' -> append("\\t")
+                    else -> if (ch.code < 0x20) append("\\u%04x".format(ch.code)) else append(ch)
+                }
+            }
+        }
         val outputFile = file("${layout.buildDirectory.get()}/reports/sbom.json")
         outputFile.parentFile.mkdirs()
         val components = mutableListOf<String>()
 
         configurations.findByName("releaseRuntimeClasspath")?.resolvedConfiguration?.resolvedArtifacts?.forEach { artifact ->
             val id = artifact.moduleVersion.id
+            val groupEsc = escapeJson(id.group)
+            val nameEsc = escapeJson(id.name)
+            val verEsc = escapeJson(id.version)
             components.add(
                 """    {
       "type": "library",
-      "group": "${id.group}",
-      "name": "${id.name}",
-      "version": "${id.version}",
-      "purl": "pkg:maven/${id.group}/${id.name}@${id.version}"
+      "group": "$groupEsc",
+      "name": "$nameEsc",
+      "version": "$verEsc",
+      "purl": "pkg:maven/$groupEsc/$nameEsc@$verEsc"
     }"""
             )
         }
 
+        val versionEsc = escapeJson(android.defaultConfig.versionName ?: "")
         val sbomJson = """{
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
@@ -244,7 +259,7 @@ tasks.register("generateSbom") {
     "component": {
       "name": "Azokle Browser",
       "type": "application",
-      "version": "${android.defaultConfig.versionName}"
+      "version": "$versionEsc"
     }
   },
   "components": [

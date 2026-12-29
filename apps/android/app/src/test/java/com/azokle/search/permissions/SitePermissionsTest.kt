@@ -31,6 +31,7 @@ class SitePermissionsTest {
         assertTrue(types.contains(SitePermissionType.MICROPHONE))
         assertTrue(types.contains(SitePermissionType.GEOLOCATION))
         assertTrue(types.contains(SitePermissionType.NOTIFICATIONS))
+        assertTrue(types.contains(SitePermissionType.STORAGE_ACCESS))
     }
 
     @Test
@@ -79,5 +80,27 @@ class SitePermissionsTest {
         request.reject()
         assertEquals(1, grantCount)
         assertEquals(0, denyCount)
+    }
+
+    @Test
+    fun testSplitCallbacksAllowMediaAndContentResolutionOnSameRequest() {
+        var contentResult = -1
+        val request = SitePermissionRequest(
+            host = "meet.example.com",
+            origin = "https://meet.example.com",
+            uri = "https://meet.example.com/room",
+            requestedTypes = listOf(SitePermissionType.CAMERA, SitePermissionType.MICROPHONE),
+            mediaCallback = null,
+            contentCallback = { result -> contentResult = result }
+        )
+
+        // Attempting media resolution when mediaCallback is null must not prevent contentCallback resolution
+        request.grantMedia(null, null)
+        request.grantContent(1)
+        assertEquals(1, contentResult)
+
+        // Second grantContent call must be ignored by per-callback AtomicBoolean
+        request.grantContent(2)
+        assertEquals(1, contentResult)
     }
 }

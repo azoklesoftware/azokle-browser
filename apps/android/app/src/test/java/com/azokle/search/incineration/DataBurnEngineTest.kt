@@ -16,13 +16,15 @@
 
 package com.azokle.search.incineration
 
+import com.azokle.search.core.InMemorySharedPreferences
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
-import java.io.FileInputStream
 
 class DataBurnEngineTest {
 
@@ -49,5 +51,33 @@ class DataBurnEngineTest {
         val nonExistent = File(tempFolder.root, "does_not_exist.bin")
         DataBurnEngine.shredFile(nonExistent)
         assertFalse(nonExistent.exists())
+    }
+
+    @Test
+    fun `InMemorySharedPreferences provides fail-closed RAM storage without persistence`() {
+        val prefs = InMemorySharedPreferences()
+        val changedKeys = mutableListOf<String?>()
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            changedKeys.add(key)
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+
+        prefs.edit()
+            .putString("token", "ephemeral")
+            .putInt("attempts", 2)
+            .putBoolean("locked", true)
+            .apply()
+
+        assertEquals("ephemeral", prefs.getString("token", null))
+        assertEquals(2, prefs.getInt("attempts", 0))
+        assertTrue(prefs.getBoolean("locked", false))
+        assertTrue(prefs.contains("token"))
+
+        prefs.edit().remove("attempts").apply()
+        assertFalse(prefs.contains("attempts"))
+
+        prefs.edit().clear().apply()
+        assertNull(prefs.getString("token", null))
+        assertTrue(changedKeys.contains("token"))
     }
 }

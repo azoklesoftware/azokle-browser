@@ -137,6 +137,7 @@ fun BrowserMenuDropup(
 ) {
     val colors = AzokleTheme.colors
     val context = LocalContext.current
+    val installedPwas by com.azokle.search.pwa.PwaStorageManager.getInstance(context).installedPwasFlow.collectAsState()
     val haptic = LocalHapticFeedback.current
     val configuration = LocalConfiguration.current
     // Expansive height reaching up to just below the top Omnibar
@@ -373,7 +374,6 @@ fun BrowserMenuDropup(
                     }
                 )
 
-                val installedPwas by com.azokle.search.pwa.PwaStorageManager.getInstance(context).installedPwasFlow.collectAsState()
                 val installedPwa = remember(url, installedPwas) {
                     if (url.isNotBlank()) {
                         com.azokle.search.pwa.PwaStorageManager.getInstance(context).findPwaForUrl(url)

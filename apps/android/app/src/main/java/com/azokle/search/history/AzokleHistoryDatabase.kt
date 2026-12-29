@@ -154,15 +154,6 @@ class AzokleHistoryDatabase(context: Context) : SQLiteOpenHelper(
 
     override fun onOpen(db: SQLiteDatabase) {
         super.onOpen(db)
-        // Defensively drop legacy/broken FTS virtual table & triggers that cause UPDATE/DELETE aborts
-        try {
-            db.execSQL("DROP TRIGGER IF EXISTS trg_places_insert;")
-            db.execSQL("DROP TRIGGER IF EXISTS trg_places_update;")
-            db.execSQL("DROP TRIGGER IF EXISTS trg_places_delete;")
-            db.execSQL("DROP TABLE IF EXISTS $TABLE_PLACES_FTS;")
-        } catch (e: Exception) {
-            Log.w(TAG, "Notice removing legacy FTS triggers: ${e.message}")
-        }
     }
 
     /**
@@ -411,55 +402,53 @@ class AzokleHistoryDatabase(context: Context) : SQLiteOpenHelper(
             var currentTyped = 0
 
             // Check if place exists
-            val cursor = db.rawQuery(
+            db.rawQuery(
                 "SELECT $COL_ID, $COL_VISIT_COUNT, $COL_TYPED_COUNT, $COL_TITLE FROM $TABLE_PLACES WHERE $COL_URL = ? LIMIT 1",
                 arrayOf(url)
-            )
+            ).use { cursor ->
+                if (cursor.moveToFirst()) {
+                    placeId = cursor.getLong(0)
+                    currentVisits = cursor.getInt(1)
+                    currentTyped = cursor.getInt(2)
+                    val existingTitle = cursor.getString(3)
 
-            if (cursor.moveToFirst()) {
-                placeId = cursor.getLong(0)
-                currentVisits = cursor.getInt(1)
-                currentTyped = cursor.getInt(2)
-                val existingTitle = cursor.getString(3)
-                cursor.close()
+                    val newVisits = currentVisits + 1
+                    val newTyped = if (isTyped) currentTyped + 1 else currentTyped
+                    val newTitle = if (title.isNotBlank()) title else existingTitle
 
-                val newVisits = currentVisits + 1
-                val newTyped = if (isTyped) currentTyped + 1 else currentTyped
-                val newTitle = if (title.isNotBlank()) title else existingTitle
+                    // Calculate Frecency (100% recency multiplier for today)
+                    val typeBonus = (newTyped * 2000L) + (newVisits * 1000L)
 
-                // Calculate Frecency (100% recency multiplier for today)
-                val typeBonus = (newTyped * 2000L) + (newVisits * 1000L)
-
-                val values = ContentValues().apply {
-                    put(COL_TITLE, newTitle)
-                    put(COL_VISIT_COUNT, newVisits)
-                    put(COL_TYPED_COUNT, newTyped)
-                    put(COL_FRECENCY, typeBonus)
-                    put(COL_LAST_VISIT_TIME, timestamp)
-                    if (isSearch) {
-                        put(COL_IS_SEARCH, 1)
-                        put(COL_SEARCH_QUERY, searchQuery ?: title)
+                    val values = ContentValues().apply {
+                        put(COL_TITLE, newTitle)
+                        put(COL_VISIT_COUNT, newVisits)
+                        put(COL_TYPED_COUNT, newTyped)
+                        put(COL_FRECENCY, typeBonus)
+                        put(COL_LAST_VISIT_TIME, timestamp)
+                        if (isSearch) {
+                            put(COL_IS_SEARCH, 1)
+                            put(COL_SEARCH_QUERY, searchQuery ?: title)
+                        }
                     }
-                }
-                db.update(TABLE_PLACES, values, "$COL_ID = ?", arrayOf(placeId.toString()))
-            } else {
-                cursor.close()
-                val typedCount = if (isTyped) 1 else 0
-                val frecency = (typedCount * 2000L) + 1000L
+                    db.update(TABLE_PLACES, values, "$COL_ID = ?", arrayOf(placeId.toString()))
+                } else {
+                    val typedCount = if (isTyped) 1 else 0
+                    val frecency = (typedCount * 2000L) + 1000L
 
-                val values = ContentValues().apply {
-                    put(COL_URL, url)
-                    put(COL_TITLE, title.ifBlank { cleanHost })
-                    put(COL_CLEAN_HOST, cleanHost)
-                    put(COL_VISIT_COUNT, 1)
-                    put(COL_TYPED_COUNT, typedCount)
-                    put(COL_FRECENCY, frecency)
-                    put(COL_LAST_VISIT_TIME, timestamp)
-                    put(COL_IS_PINNED, 0)
-                    put(COL_IS_SEARCH, if (isSearch) 1 else 0)
-                    put(COL_SEARCH_QUERY, searchQuery)
+                    val values = ContentValues().apply {
+                        put(COL_URL, url)
+                        put(COL_TITLE, title.ifBlank { cleanHost })
+                        put(COL_CLEAN_HOST, cleanHost)
+                        put(COL_VISIT_COUNT, 1)
+                        put(COL_TYPED_COUNT, typedCount)
+                        put(COL_FRECENCY, frecency)
+                        put(COL_LAST_VISIT_TIME, timestamp)
+                        put(COL_IS_PINNED, 0)
+                        put(COL_IS_SEARCH, if (isSearch) 1 else 0)
+                        put(COL_SEARCH_QUERY, searchQuery)
+                    }
+                    placeId = db.insertWithOnConflict(TABLE_PLACES, null, values, SQLiteDatabase.CONFLICT_REPLACE)
                 }
-                placeId = db.insertWithOnConflict(TABLE_PLACES, null, values, SQLiteDatabase.CONFLICT_REPLACE)
             }
 
             // Insert granular visit log
@@ -525,6 +514,10 @@ class AzokleHistoryDatabase(context: Context) : SQLiteOpenHelper(
         return list
     }
 
+    private fun escapeLikePattern(raw: String): String {
+        return raw.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    }
+
     /**
      * Sub-millisecond indexed search query across historical titles, URLs, and domains.
      */
@@ -532,6 +525,7 @@ class AzokleHistoryDatabase(context: Context) : SQLiteOpenHelper(
         val clean = query.trim()
         if (clean.isEmpty()) return getAllPlaces(limit)
 
+        val escaped = "%${escapeLikePattern(clean)}%"
         val list = mutableListOf<HistoryItem>()
         val db = readableDatabase
         var cursor: Cursor? = null
@@ -541,11 +535,11 @@ class AzokleHistoryDatabase(context: Context) : SQLiteOpenHelper(
                 """
                 SELECT p.$COL_ID, p.$COL_URL, p.$COL_TITLE, p.$COL_LAST_VISIT_TIME, p.$COL_VISIT_COUNT, p.$COL_TYPED_COUNT, p.$COL_FRECENCY, p.$COL_IS_SEARCH, p.$COL_SEARCH_QUERY
                 FROM $TABLE_PLACES p
-                WHERE p.$COL_TITLE LIKE ? OR p.$COL_URL LIKE ? OR p.$COL_CLEAN_HOST LIKE ?
+                WHERE p.$COL_TITLE LIKE ? ESCAPE '\' OR p.$COL_URL LIKE ? ESCAPE '\' OR p.$COL_CLEAN_HOST LIKE ? ESCAPE '\'
                 ORDER BY p.$COL_FRECENCY DESC, p.$COL_LAST_VISIT_TIME DESC
                 LIMIT ?
                 """.trimIndent(),
-                arrayOf("%$clean%", "%$clean%", "%$clean%", limit.toString())
+                arrayOf(escaped, escaped, escaped, limit.toString())
             )
             while (cursor.moveToNext()) {
                 list.add(cursorToHistoryItem(cursor))
@@ -657,6 +651,7 @@ class AzokleHistoryDatabase(context: Context) : SQLiteOpenHelper(
     fun clearAllSecurely() {
         try {
             val db = writableDatabase
+            db.execSQL("PRAGMA secure_delete = ON;")
             db.beginTransactionNonExclusive()
             try {
                 db.delete(TABLE_VISITS, null, null)
@@ -670,6 +665,9 @@ class AzokleHistoryDatabase(context: Context) : SQLiteOpenHelper(
             } finally {
                 db.endTransaction()
             }
+            // Truncate WAL and overwrite/reclaim freed SQLite pages outside transaction
+            db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE);", null).close()
+            db.execSQL("VACUUM;")
         } catch (e: Exception) {
             Log.e(TAG, "Failed to securely wipe SQLite history: ${e.message}")
         }
@@ -1012,17 +1010,18 @@ class AzokleHistoryDatabase(context: Context) : SQLiteOpenHelper(
     fun getPermissionAuditForOrigin(origin: String): List<PermissionAuditItem> {
         val list = mutableListOf<PermissionAuditItem>()
         val clean = origin.trim()
+        val escaped = "%${escapeLikePattern(clean)}%"
         var cursor: Cursor? = null
         try {
             cursor = readableDatabase.rawQuery(
                 """
                 SELECT $COL_AUDIT_ID, $COL_AUDIT_ORIGIN, $COL_AUDIT_PERM_TYPE, $COL_AUDIT_STATE, $COL_AUDIT_TIMESTAMP, $COL_AUDIT_IS_PRIVATE
                 FROM $TABLE_PERMISSION_AUDIT
-                WHERE $COL_AUDIT_ORIGIN = ? OR $COL_AUDIT_ORIGIN LIKE ?
+                WHERE $COL_AUDIT_ORIGIN = ? OR $COL_AUDIT_ORIGIN LIKE ? ESCAPE '\'
                 ORDER BY $COL_AUDIT_TIMESTAMP DESC
                 LIMIT 50
                 """.trimIndent(),
-                arrayOf(clean, "%$clean%")
+                arrayOf(clean, escaped)
             )
             while (cursor.moveToNext()) {
                 list.add(

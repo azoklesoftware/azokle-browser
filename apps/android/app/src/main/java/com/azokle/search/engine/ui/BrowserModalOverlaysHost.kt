@@ -123,31 +123,12 @@ fun BrowserModalOverlaysHost(
     onDismissUrlEditSheet: () -> Unit,
     selectedSearchEngine: String,
     onSelectSearchEngine: (String) -> Unit,
-    showMenuSheet: Boolean,
     isDesktopMode: Boolean,
     isBookmarked: Boolean,
     blockedTrackersCount: Int,
-    onReloadMenu: () -> Unit,
-    onToggleBookmarkMenu: () -> Unit,
-    onShareMenu: () -> Unit,
-    onToggleDesktopModeMenu: () -> Unit,
-    onSaveAsPdfMenu: () -> Unit,
-    onOpenReaderModeMenu: () -> Unit,
-    onOpenFindInPageMenu: () -> Unit,
-    onOpenBookmarksMenu: () -> Unit,
-    onOpenDownloadsMenu: () -> Unit,
-    onOpenHistoryMenu: () -> Unit,
-    onOpenShieldMenu: () -> Unit,
-    onOpenNewTabMenu: () -> Unit,
-    onOpenNewPrivateTabMenu: () -> Unit,
-    onOpenTorWindowMenu: () -> Unit,
-    onOpenSettingsMenu: () -> Unit,
     pwaState: TabPwaState?,
     showPwaInstallSheet: Boolean,
     onDismissPwaInstallSheet: () -> Unit,
-    onInstallPwaMenu: () -> Unit,
-    onBurnDataMenu: () -> Unit,
-    onDismissMenuSheet: () -> Unit,
     showBookmarksScreen: Boolean,
     onDismissBookmarksScreen: () -> Unit,
     onNavigateFromBookmarks: (String) -> Unit,
@@ -230,6 +211,7 @@ fun BrowserModalOverlaysHost(
 ) {
     val colors = AzokleTheme.colors
     val context = LocalContext.current
+    val viewModelUiState = viewModel?.uiState?.collectAsState()?.value
 
     // Reader Mode Full Screen View
     activeArticleReader?.let { article ->
@@ -365,7 +347,7 @@ fun BrowserModalOverlaysHost(
 
     // Settings Sheet directly accessible from Browser Header
     if (showSettingsSheet) {
-        val uiState = viewModel?.uiState?.collectAsState()?.value
+        val uiState = viewModelUiState
         SettingsSheet(
             selectedThemeMode = uiState?.selectedThemeMode ?: "system",
             onThemeModeChange = { viewModel?.setThemeMode(it) },

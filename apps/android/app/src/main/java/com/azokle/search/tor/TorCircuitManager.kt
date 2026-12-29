@@ -87,7 +87,7 @@ object TorRemoteDns : Dns {
 }
 
 object TorCircuitManager {
-    private val scope = CoroutineScope(Dispatchers.Default)
+    private val scope = CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Default)
 
     private val _connectionState = MutableStateFlow<TorConnectionState>(TorConnectionState.Disconnected)
     val connectionState: StateFlow<TorConnectionState> = _connectionState.asStateFlow()
@@ -101,7 +101,11 @@ object TorCircuitManager {
         private set
 
     private var torServiceInstance: TorService? = null
+    @Volatile
     private var isReceiverRegistered = false
+    @Volatile
+    private var isServiceBound = false
+    @Volatile
     private var connectionJob: Job? = null
 
     private val serviceConnection = object : ServiceConnection {
@@ -157,9 +161,9 @@ object TorCircuitManager {
                 putExtra(TorService.EXTRA_SERVICE_PACKAGE_NAME, appContext.packageName)
             }
             appContext.startService(startIntent)
-            appContext.bindService(startIntent, serviceConnection, Context.BIND_AUTO_CREATE)
+            isServiceBound = appContext.bindService(startIntent, serviceConnection, Context.BIND_AUTO_CREATE)
         } catch (e: Exception) {
-            // Safe fallback
+            android.util.Log.w("TorCircuitManager", "startTorService warning: ${e.message}")
         }
 
         startTorConnection()
@@ -172,13 +176,12 @@ object TorCircuitManager {
         override fun onReceive(context: Context?, intent: Intent?) {
             val action = intent?.action
             if (action == TorService.ACTION_STATUS) {
-                val status = intent.getStringExtra(TorService.EXTRA_STATUS)
-                val logMsg = intent.getStringExtra(TorService.EXTRA_STATUS) ?: ""
+                val status = intent.getStringExtra(TorService.EXTRA_STATUS) ?: ""
 
                 // Parse bootstrap progress percentage from status log
-                if (logMsg.contains("Bootstrapped", ignoreCase = true)) {
+                if (status.contains("Bootstrapped", ignoreCase = true)) {
                     val regex = Regex("""Bootstrapped\s+(\d+)%""")
-                    val match = regex.find(logMsg)
+                    val match = regex.find(status)
                     val prog = match?.groupValues?.get(1)?.toIntOrNull()
                     if (prog != null) {
                         _connectionState.value = TorConnectionState.Bootstrapping(
@@ -288,13 +291,12 @@ object TorCircuitManager {
             val rustLatency = rustVerification.optInt("latency_ms", (System.currentTimeMillis() - callStart).toInt())
             if (isTor && ip.isNotBlank()) {
                 try {
-                    val socksProxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress.createUnresolved("127.0.0.1", port))
-                    val client = OkHttpClient.Builder()
-                        .proxy(socksProxy)
-                        .dns(TorRemoteDns)
+                    val client = com.azokle.search.core.DnsOverHttpsManager.getTorAwareClient(
+                        forceTor = true,
+                        followRedirects = true
+                    ).newBuilder()
                         .connectTimeout(8, TimeUnit.SECONDS)
                         .readTimeout(8, TimeUnit.SECONDS)
-                        .followRedirects(true)
                         .build()
 
                     val request = Request.Builder()
@@ -330,16 +332,17 @@ object TorCircuitManager {
      * Executes the request new circuit operation.
      */
     fun requestNewCircuit() {
-        scope.launch {
+        connectionJob?.cancel()
+        connectionJob = scope.launch {
             _connectionState.value = TorConnectionState.Bootstrapping(50, "Building New 3-Hop Onion Circuit...")
 
             // Trigger native Rust control port rotation (SIGNAL NEWNYM)
             withContext(Dispatchers.IO) {
-                AzokleCore.rotateTorCircuit(9051)
+                AzokleCore.rotateTorCircuit(socksPort + 1)
             }
 
             delay(1500)
-            verifyAndEstablishCircuit()
+            verifyCircuitInternal()
         }
     }
 
@@ -347,28 +350,33 @@ object TorCircuitManager {
      * Executes the verify and establish circuit operation.
      */
     private fun verifyAndEstablishCircuit() {
-        scope.launch {
-            val exitResult = withContext(Dispatchers.IO) {
-                fetchRealTorExitIp(socksPort)
-            }
+        connectionJob?.cancel()
+        connectionJob = scope.launch {
+            verifyCircuitInternal()
+        }
+    }
 
-            if (exitResult != null && exitResult.first.isNotBlank() && exitResult.second) {
-                setTorMode(true)
-                val (exitIp, _, measuredLatency) = exitResult
-                _connectionState.value = TorConnectionState.Connected(
-                    guardNode = "Entry Guard Relay (Layer 1)",
-                    guardCountry = "Encrypted Onion Relay",
-                    middleNode = "Middle Relay (Layer 2)",
-                    middleCountry = "Encrypted Onion Relay",
-                    exitNode = "Tor Exit Relay (Layer 3)",
-                    exitCountry = "Verified Tor Exit Network",
-                    exitIp = exitIp,
-                    circuitId = "0x" + LongArray(1) { System.currentTimeMillis() }[0].toString(16).takeLast(8).uppercase(),
-                    latencyMs = measuredLatency
-                )
-            } else {
-                startTorConnection()
-            }
+    private suspend fun verifyCircuitInternal() {
+        val exitResult = withContext(Dispatchers.IO) {
+            fetchRealTorExitIp(socksPort)
+        }
+
+        if (exitResult != null && exitResult.first.isNotBlank() && exitResult.second) {
+            setTorMode(true)
+            val (exitIp, _, measuredLatency) = exitResult
+            _connectionState.value = TorConnectionState.Connected(
+                guardNode = "Entry Guard Relay (Layer 1)",
+                guardCountry = "Encrypted Onion Relay",
+                middleNode = "Middle Relay (Layer 2)",
+                middleCountry = "Encrypted Onion Relay",
+                exitNode = "Tor Exit Relay (Layer 3)",
+                exitCountry = "Verified Tor Exit Network",
+                exitIp = exitIp,
+                circuitId = "0x" + LongArray(1) { System.currentTimeMillis() }[0].toString(16).takeLast(8).uppercase(),
+                latencyMs = measuredLatency
+            )
+        } else {
+            startTorConnection()
         }
     }
 
@@ -416,9 +424,12 @@ object TorCircuitManager {
         }
 
         try {
-            appContext.unbindService(serviceConnection)
+            if (isServiceBound) {
+                appContext.unbindService(serviceConnection)
+                isServiceBound = false
+            }
         } catch (e: Exception) {
-            // Safe fallback
+            isServiceBound = false
         }
 
         try {

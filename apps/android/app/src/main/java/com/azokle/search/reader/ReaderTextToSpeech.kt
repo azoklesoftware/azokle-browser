@@ -87,6 +87,9 @@ class ReaderTextToSpeech(context: Context) : TextToSpeech.OnInitListener {
         })
     }
 
+    @Volatile
+    private var pendingAutoStart = false
+
     /**
      * Handles on init events.
      */
@@ -95,7 +98,12 @@ class ReaderTextToSpeech(context: Context) : TextToSpeech.OnInitListener {
             isInitialized = true
             tts?.language = Locale.getDefault()
             tts?.setSpeechRate(1.0f)
+            if (pendingAutoStart && paragraphs.isNotEmpty()) {
+                pendingAutoStart = false
+                speakParagraph(currentIndex)
+            }
         } else {
+            pendingAutoStart = false
             Log.e("ReaderTextToSpeech", "TextToSpeech init failed with status: $status")
         }
     }
@@ -123,7 +131,10 @@ class ReaderTextToSpeech(context: Context) : TextToSpeech.OnInitListener {
         paragraphs = allText
         currentIndex = 0
         if (isInitialized && paragraphs.isNotEmpty()) {
+            pendingAutoStart = false
             speakParagraph(currentIndex)
+        } else if (paragraphs.isNotEmpty()) {
+            pendingAutoStart = true
         }
     }
 

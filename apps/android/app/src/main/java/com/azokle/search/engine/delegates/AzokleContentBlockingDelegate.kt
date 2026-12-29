@@ -42,7 +42,7 @@ class AzokleContentBlockingDelegate : ContentBlocking.Delegate {
                 AdBlockStats.recordBlock(host, cat)
             }
         } catch (e: Exception) {
-            // Fallback
+            android.util.Log.w("AzokleContentBlocking", "onContentBlocked error: ${e.message}")
         }
     }
 }

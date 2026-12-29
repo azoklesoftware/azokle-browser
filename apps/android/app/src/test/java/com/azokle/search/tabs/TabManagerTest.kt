@@ -296,4 +296,36 @@ class TabManagerTest {
         val shouldIsolate = (privateParent.isPrivate != requestedPrivate || privateParent.isTor != requestedTor)
         assertTrue(shouldIsolate)
     }
+
+    @Test
+    fun testUpdateTabStateIsolatesBackgroundTabsFromActiveTab() {
+        TabManager.closeAllTabsHard()
+        try {
+            val fgTabId = TabManager.openTab(
+                url = "https://foreground.example",
+                title = "Foreground",
+                selectAfterOpen = true
+            )
+            val bgTabId = TabManager.openTab(
+                url = "https://background.example",
+                title = "Background",
+                selectAfterOpen = false
+            )
+
+            assertEquals(fgTabId, TabManager.activeTabId.value)
+
+            // Updating background tab must only mutate bgTabId and leave fgTabId untouched
+            TabManager.updateTabState(bgTabId, "https://background-updated.example", "Background Updated")
+
+            val tabs = TabManager.tabs.value
+            val fgTab = tabs.first { it.id == fgTabId }
+            val bgTab = tabs.first { it.id == bgTabId }
+            assertEquals("https://foreground.example", fgTab.url)
+            assertEquals("Foreground", fgTab.title)
+            assertEquals("https://background-updated.example", bgTab.url)
+            assertEquals("Background Updated", bgTab.title)
+        } finally {
+            TabManager.closeAllTabsHard()
+        }
+    }
 }

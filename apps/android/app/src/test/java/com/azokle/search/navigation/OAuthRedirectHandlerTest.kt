@@ -50,4 +50,13 @@ class OAuthRedirectHandlerTest {
         assertFalse(OAuthRedirectHandler.isOAuthCallback("file:///etc/passwd?code=123"))
         assertFalse(OAuthRedirectHandler.isOAuthCallback("content://media/external?code=123"))
     }
+
+    @Test
+    fun testParameterBoundaryAndFragmentTokenMatching() {
+        // Must not treat substring matches like `zip_code=` as OAuth `code=`
+        assertFalse(OAuthRedirectHandler.isOAuthCallback("myapp://oauth-callback?zip_code=12345&tab=profile"))
+        assertFalse(OAuthRedirectHandler.isOAuthCallback("com.example.app://auth?zip_code=12345"))
+        // Fragment OAuth implicit/PKCE parameters must still be recognized
+        assertTrue(OAuthRedirectHandler.isOAuthCallback("com.example.app://oauth-callback#access_token=abc&token_type=bearer"))
+    }
 }

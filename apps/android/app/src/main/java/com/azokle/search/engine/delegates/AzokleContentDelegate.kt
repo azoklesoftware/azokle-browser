@@ -70,6 +70,7 @@ class AzokleContentDelegate(
 ) : GeckoSession.ContentDelegate {
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val ioScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
     private var crashCount = 0
     private var lastCrashTime = 0L
 
@@ -85,7 +86,11 @@ class AzokleContentDelegate(
 
         title?.let {
             onTitleChanged(it)
-            TabManager.updateActiveTab("", it)
+            if (tabId != null) {
+                TabManager.updateTabState(tabId, "", it)
+            } else {
+                TabManager.updateActiveTab("", it)
+            }
             val currentUrl = currentUrlProvider()
             if (!isPrivate && !isTor && currentUrl.isNotBlank()) {
                 HistoryManager.updateTitle(url = currentUrl, title = it)
@@ -238,7 +243,7 @@ class AzokleContentDelegate(
         // GeckoView gives us response.body (InputStream) directly from the authenticated session.
         // Copying the stream on Dispatchers.IO preserves auth cookies & single-use tokens without main-thread ANRs.
         val bodyStream = response.body
-        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+        ioScope.launch {
             var stagedFile: java.io.File? = null
             try {
                 if (bodyStream != null) {

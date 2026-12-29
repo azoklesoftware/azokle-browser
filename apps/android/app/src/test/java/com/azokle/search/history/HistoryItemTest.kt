@@ -35,7 +35,7 @@ class HistoryItemTest {
 
         assertEquals("wikipedia.org", item.cleanHost)
         assertEquals("Kotlin (programming language) - Wikipedia", item.displayTitle)
-        assertEquals("https://www.google.com/s2/favicons?domain=wikipedia.org&sz=128", item.faviconUrl)
+        assertEquals("", item.faviconUrl)
         assertFalse(item.isSearch)
     }
 
@@ -216,5 +216,18 @@ class HistoryItemTest {
         assertTrue(shouldPurgeFile(emptyJson))
         assertTrue(shouldPurgeFile(blankJson))
         assertFalse(shouldPurgeFile(validJson))
+    }
+
+    @Test
+    fun testHistoryItemDoesNotLeakHostsToGoogleFaviconService() {
+        val item = HistoryItem(
+            id = "h1",
+            url = "https://sensitive.internal.example/docs",
+            title = "Internal Docs",
+            timestamp = 1_700_000_000_000L
+        )
+        assertFalse(item.faviconUrl.contains("google.com", ignoreCase = true))
+        org.junit.Assert.assertEquals("", item.faviconUrl)
+        org.junit.Assert.assertEquals("sensitive.internal.example", item.cleanHost)
     }
 }

@@ -31,16 +31,27 @@ object EnterprisePolicyManager {
 
     private const val TAG = "EnterprisePolicy"
 
+    @Volatile
     private var isManaged = false
+    @Volatile
     private var disablePrivateBrowsing = false
+    @Volatile
     private var enforcedDohProvider: String? = null
+    @Volatile
     private var blockedDomains: Set<String> = emptySet()
+    @Volatile
     private var enforcedHomeUrl: String? = null
 
     /**
      * Initializes .
      */
+    @Synchronized
     fun init(context: Context) {
+        isManaged = false
+        disablePrivateBrowsing = false
+        enforcedDohProvider = null
+        blockedDomains = emptySet()
+        enforcedHomeUrl = null
         try {
             // 1. Android Enterprise Restrictions (MDM)
             val userManager = context.getSystemService(Context.USER_SERVICE) as? UserManager
@@ -53,7 +64,7 @@ object EnterprisePolicyManager {
                 enforcedHomeUrl = restrictions.getString("enforced_homepage")
                 val blockedArr = restrictions.getStringArray("blocked_domains")
                 if (!blockedArr.isNullOrEmpty()) {
-                    blockedDomains = blockedArr.toSet()
+                    blockedDomains = blockedArr.mapNotNull { it?.trim()?.lowercase()?.takeIf(String::isNotEmpty) }.toSet()
                 }
                 Log.i(TAG, "Loaded Android Enterprise MDM configuration.")
                 return
@@ -114,5 +125,29 @@ object EnterprisePolicyManager {
         if (blockedDomains.isEmpty() || host.isBlank()) return false
         val lowerHost = host.lowercase()
         return blockedDomains.any { lowerHost == it || lowerHost.endsWith(".$it") }
+    }
+
+    @androidx.annotation.VisibleForTesting
+    internal fun applyPoliciesForTest(
+        managed: Boolean = true,
+        disablePrivate: Boolean = false,
+        dohProvider: String? = null,
+        homeUrl: String? = null,
+        blocked: Set<String> = emptySet()
+    ) {
+        isManaged = managed
+        disablePrivateBrowsing = disablePrivate
+        enforcedDohProvider = dohProvider
+        enforcedHomeUrl = homeUrl
+        blockedDomains = blocked.mapNotNull { it.trim().lowercase().takeIf(String::isNotEmpty) }.toSet()
+    }
+
+    @androidx.annotation.VisibleForTesting
+    internal fun resetForTest() {
+        isManaged = false
+        disablePrivateBrowsing = false
+        enforcedDohProvider = null
+        enforcedHomeUrl = null
+        blockedDomains = emptySet()
     }
 }

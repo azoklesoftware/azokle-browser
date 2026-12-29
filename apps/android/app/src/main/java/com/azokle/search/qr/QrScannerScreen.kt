@@ -26,6 +26,7 @@ import coil.imageLoader
 import coil.request.ImageRequest
 import coil.size.Precision
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
@@ -148,6 +149,8 @@ fun QrScannerScreen(
             ) == PackageManager.PERMISSION_GRANTED
         )
     }
+
+    BackHandler(onBack = onDismiss)
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -559,8 +562,23 @@ private fun CameraViewfinderContent(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = ripple(bounded = false, radius = 28.dp, color = Color.White),
                             onClick = {
-                                isTorchOn = !isTorchOn
-                                cameraControl?.cameraControl?.enableTorch(isTorchOn)
+                                val nextTorchState = !isTorchOn
+                                val control = cameraControl?.cameraControl ?: return@clickable
+                                isTorchOn = nextTorchState
+                                try {
+                                    val future = control.enableTorch(nextTorchState)
+                                    future.addListener({
+                                        try {
+                                            future.get()
+                                        } catch (_: Exception) {
+                                            isTorchOn = !nextTorchState
+                                            ToastManager.show("Flashlight unavailable on this camera")
+                                        }
+                                    }, ContextCompat.getMainExecutor(context))
+                                } catch (_: Exception) {
+                                    isTorchOn = !nextTorchState
+                                    ToastManager.show("Flashlight unavailable on this camera")
+                                }
                             }
                         )
                         .semantics {

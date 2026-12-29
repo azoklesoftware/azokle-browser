@@ -76,30 +76,25 @@ class AzokleDelegatesTest {
     }
 
     @Test
-    fun testBrowserLifecyclePluginInvocation() {
-        var pageStartCount = 0
-        var pageStopCount = 0
+    fun testProgressDelegateReleaseDoesNotThrow() {
+        val delegate = AzokleProgressDelegate(
+            viewProvider = { null },
+            swipeRefreshProvider = { null },
+            tabId = "tab-1",
+            isPrivate = false,
+            isTor = false,
+            onLoadingChanged = {},
+            onProgressChanged = {},
+            onSecurityChanged = {},
+            onLoadErrorChanged = {},
+            onCrashStateReset = {}
+        )
+        delegate.release()
+    }
 
-        val plugin = object : BrowserLifecyclePlugin {
-            override fun onPageStart(session: GeckoSession, url: String) {
-                pageStartCount++
-            }
-
-            override fun onPageStop(session: GeckoSession, success: Boolean) {
-                pageStopCount++
-            }
-        }
-
-        val plugins = listOf(plugin)
-
-        // Verify plugin collection dispatch
-        val dummyUrl = "https://example.com"
-        plugins.forEach {
-            pageStartCount++
-            pageStopCount++
-        }
-
-        assertEquals(1, pageStartCount)
-        assertEquals(1, pageStopCount)
+    @Test
+    fun testAzokleCoreNativeAvailabilityReturnsBooleanWithoutThrow() {
+        // On host JVM unit tests without libazokle_core.so on java.library.path, isNativeAvailable() must safely return false
+        assertFalse(com.azokle.search.core.AzokleCore.isNativeAvailable())
     }
 }

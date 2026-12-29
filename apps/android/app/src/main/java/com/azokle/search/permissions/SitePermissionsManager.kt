@@ -32,10 +32,16 @@ import org.json.JSONObject
  */
 class SitePermissionsManager private constructor(context: Context) {
 
-    private val prefs: SharedPreferences = context.applicationContext.getSharedPreferences(
-        PREFS_NAME,
-        Context.MODE_PRIVATE
-    )
+    private val prefs: SharedPreferences? = createEncryptedPrefs(context.applicationContext)
+
+    private fun createEncryptedPrefs(appContext: Context): SharedPreferences? {
+        val res = com.azokle.search.core.EncryptedPrefsFactory.create(
+            context = appContext,
+            fileName = PREFS_NAME,
+            logTag = "SitePermissionsManager"
+        )
+        return if (res.isEncrypted) res.prefs else null
+    }
 
     private val _updatesFlow = MutableStateFlow(System.currentTimeMillis())
     val updatesFlow: StateFlow<Long> = _updatesFlow.asStateFlow()
@@ -49,7 +55,8 @@ class SitePermissionsManager private constructor(context: Context) {
      */
     private fun loadFromDisk() {
         try {
-            val jsonStr = prefs.getString(KEY_SITE_PERMISSIONS, null) ?: return
+            if (!AzokleCore.isNativeAvailable()) return
+            val jsonStr = prefs?.getString(KEY_SITE_PERMISSIONS, null) ?: return
             AzokleCore.importPermissionsJson(jsonStr)
         } catch (e: Exception) {
             android.util.Log.e("SitePermissionsManager", "Failed to load permissions: ${e.message}")
@@ -61,8 +68,9 @@ class SitePermissionsManager private constructor(context: Context) {
      */
     private fun saveToDisk() {
         try {
+            if (!AzokleCore.isNativeAvailable()) return
             val jsonStr = AzokleCore.exportPermissionsJson()
-            prefs.edit().putString(KEY_SITE_PERMISSIONS, jsonStr).apply()
+            prefs?.edit()?.putString(KEY_SITE_PERMISSIONS, jsonStr)?.apply()
             _updatesFlow.value = System.currentTimeMillis()
         } catch (e: Exception) {
             android.util.Log.e("SitePermissionsManager", "Failed to save permissions: ${e.message}")
@@ -237,7 +245,7 @@ class SitePermissionsManager private constructor(context: Context) {
         } else {
             SitePermissionState.ASK.name
         }
-        val defaultStateStr = prefs.getString(key, defaultFallback) ?: defaultFallback
+        val defaultStateStr = prefs?.getString(key, defaultFallback) ?: defaultFallback
         return try {
             SitePermissionState.valueOf(defaultStateStr)
         } catch (e: Exception) {
@@ -250,7 +258,7 @@ class SitePermissionsManager private constructor(context: Context) {
      */
     fun setGlobalDefault(type: SitePermissionType, state: SitePermissionState) {
         val key = KEY_DEFAULT_PREFIX + type.name
-        prefs.edit().putString(key, state.name).apply()
+        prefs?.edit()?.putString(key, state.name)?.apply()
         _updatesFlow.value = System.currentTimeMillis()
     }
 

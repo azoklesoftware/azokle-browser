@@ -104,6 +104,7 @@ class MediaPlaybackService : Service() {
             }
         } catch (e: Exception) {
             android.util.Log.e("MediaPlaybackService", "onCreate startForeground error: ${e.message}")
+            stopSelf()
         }
     }
 
@@ -213,7 +214,7 @@ class MediaPlaybackService : Service() {
         } catch (e: Exception) {
             android.util.Log.e("MediaPlaybackService", "onStartCommand error: ${e.message}")
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     /**

@@ -35,9 +35,10 @@ class CnameUncloakingTest {
     }
 
     @Test
-    fun testCnameCacheClearing() {
+    fun testCnameCacheOnlyLookupAndClearing() {
         DnsOverHttpsManager.clearCnameCache()
-        // Cache clearing must be successful and safe without exceptions
-        assertTrue(true)
+        assertNull(DnsOverHttpsManager.resolveCnameCachedOnly("metrics.example.com"))
+        assertNull(DnsOverHttpsManager.resolveCnameCachedOnly("127.0.0.1"))
+        assertNull(DnsOverHttpsManager.resolveCnameCachedOnly(""))
     }
 }

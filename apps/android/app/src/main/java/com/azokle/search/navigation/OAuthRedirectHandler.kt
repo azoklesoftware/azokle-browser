@@ -92,13 +92,20 @@ object OAuthRedirectHandler {
             return false
         }
 
-        // Check query parameters and fragment parameters (for implicit OAuth / PKCE flows)
-        val hasCoreOAuthParam = listOf("code=", "access_token=", "id_token=").any {
-            query.contains(it) || fragment.contains(it)
+        fun hasParam(rawParams: String, key: String): Boolean {
+            if (rawParams.isBlank()) return false
+            return rawParams.split('&').any { part ->
+                part.substringBefore('=').trim().equals(key, ignoreCase = true) && part.contains('=')
+            }
         }
 
-        val hasStateOrError = (query.contains("state=") || fragment.contains("state=")) ||
-                (query.contains("error=") || fragment.contains("error="))
+        // Check query parameters and fragment parameters (for implicit OAuth / PKCE flows)
+        val hasCoreOAuthParam = listOf("code", "access_token", "id_token").any {
+            hasParam(query, it) || hasParam(fragment, it)
+        }
+
+        val hasStateOrError = hasParam(query, "state") || hasParam(fragment, "state") ||
+                hasParam(query, "error") || hasParam(fragment, "error")
 
         return hasCoreOAuthParam || (isExplicitOAuthPath && hasStateOrError)
     }

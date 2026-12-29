@@ -89,167 +89,17 @@ class MainActivity : FragmentActivity(), FilePromptHost, AndroidPermissionHost {
         }
     }
 
-    private var pendingFilePrompt: Pair<org.mozilla.geckoview.GeckoSession.PromptDelegate.FilePrompt, org.mozilla.geckoview.GeckoResult<org.mozilla.geckoview.GeckoSession.PromptDelegate.PromptResponse>>? = null
+    private val promptHostDelegate = com.azokle.search.engine.ActivityPromptHostDelegate(this)
 
-    private val filePickerLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { res ->
-        val pending = pendingFilePrompt
-        pendingFilePrompt = null
-        if (pending == null) return@registerForActivityResult
-        val (prompt, result) = pending
-
-        if (res.resultCode == Activity.RESULT_OK) {
-            val data = res.data
-            val singleUri = data?.data
-            val clipData = data?.clipData
-            if (clipData != null && clipData.itemCount > 0) {
-                val uris = Array(clipData.itemCount) { clipData.getItemAt(it).uri }
-                result.complete(prompt.confirm(this, uris))
-            } else if (singleUri != null) {
-                result.complete(prompt.confirm(this, singleUri))
-            } else {
-                result.complete(prompt.dismiss())
-            }
-        } else {
-            result.complete(prompt.dismiss())
-        }
-    }
-
-    /**
-     * Executes the launch file picker operation.
-     */
     override fun launchFilePicker(
         prompt: org.mozilla.geckoview.GeckoSession.PromptDelegate.FilePrompt,
         result: org.mozilla.geckoview.GeckoResult<org.mozilla.geckoview.GeckoSession.PromptDelegate.PromptResponse>
-    ) {
-        pendingFilePrompt = Pair(prompt, result)
-        try {
-            val intent = if (prompt.type == org.mozilla.geckoview.GeckoSession.PromptDelegate.FilePrompt.Type.FOLDER) {
-                Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-            } else {
-                Intent(Intent.ACTION_GET_CONTENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    val types = prompt.mimeTypes?.filter { it.isNotBlank() }
-                    if (!types.isNullOrEmpty()) {
-                        type = types.first()
-                        if (types.size > 1) {
-                            putExtra(Intent.EXTRA_MIME_TYPES, types.toTypedArray())
-                        }
-                    } else {
-                        type = "*/*"
-                    }
-                    if (prompt.type == org.mozilla.geckoview.GeckoSession.PromptDelegate.FilePrompt.Type.MULTIPLE) {
-                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-                    }
-                }
-            }
-            filePickerLauncher.launch(Intent.createChooser(intent, "Select File"))
-        } catch (e: Exception) {
-            pendingFilePrompt = null
-            result.complete(prompt.dismiss())
-        }
-    }
+    ) = promptHostDelegate.launchFilePicker(prompt, result)
 
-    private val pendingAndroidPermissions = java.util.concurrent.ConcurrentLinkedQueue<Pair<Array<String>, org.mozilla.geckoview.GeckoSession.PermissionDelegate.Callback>>()
-    private var isRequestingAndroidPermission = false
-
-    private val androidPermissionsLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { permissionsMap ->
-        val current = pendingAndroidPermissions.poll()
-        if (current != null) {
-            val (perms, cb) = current
-            val isLocationReq = perms.any {
-                it == android.Manifest.permission.ACCESS_FINE_LOCATION || it == android.Manifest.permission.ACCESS_COARSE_LOCATION
-            }
-            val locationOk = if (isLocationReq) {
-                (permissionsMap[android.Manifest.permission.ACCESS_FINE_LOCATION] == true) ||
-                (permissionsMap[android.Manifest.permission.ACCESS_COARSE_LOCATION] == true) ||
-                (androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED) ||
-                (androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED)
-            } else true
-
-            val otherPerms = perms.filter {
-                it != android.Manifest.permission.ACCESS_FINE_LOCATION && it != android.Manifest.permission.ACCESS_COARSE_LOCATION
-            }
-            val otherOk = otherPerms.all {
-                permissionsMap[it] == true ||
-                androidx.core.content.ContextCompat.checkSelfPermission(this, it) == android.content.pm.PackageManager.PERMISSION_GRANTED
-            }
-
-            if (locationOk && otherOk) {
-                cb.grant()
-            } else {
-                cb.reject()
-            }
-        }
-        isRequestingAndroidPermission = false
-        processNextAndroidPermissionRequest()
-    }
-
-    /**
-     * Executes the request android permissions operation.
-     */
     override fun requestAndroidPermissions(
         permissions: Array<String>,
         callback: org.mozilla.geckoview.GeckoSession.PermissionDelegate.Callback
-    ) {
-        val isLocationReq = permissions.any {
-            it == android.Manifest.permission.ACCESS_FINE_LOCATION || it == android.Manifest.permission.ACCESS_COARSE_LOCATION
-        }
-        val locationSatisfied = if (isLocationReq) {
-            androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED ||
-            androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
-        } else true
-
-        val nonLocationUngranted = permissions.filter {
-            it != android.Manifest.permission.ACCESS_FINE_LOCATION &&
-            it != android.Manifest.permission.ACCESS_COARSE_LOCATION &&
-            androidx.core.content.ContextCompat.checkSelfPermission(this, it) != android.content.pm.PackageManager.PERMISSION_GRANTED
-        }
-
-        if (locationSatisfied && nonLocationUngranted.isEmpty()) {
-            callback.grant()
-            return
-        }
-
-        pendingAndroidPermissions.offer(Pair(permissions, callback))
-        if (!isRequestingAndroidPermission) {
-            processNextAndroidPermissionRequest()
-        }
-    }
-
-    /**
-     * Executes the process next android permission request operation.
-     */
-    private fun processNextAndroidPermissionRequest() {
-        val next = pendingAndroidPermissions.peek() ?: return
-        isRequestingAndroidPermission = true
-        val (perms, _) = next
-        val isLocationReq = perms.any {
-            it == android.Manifest.permission.ACCESS_FINE_LOCATION || it == android.Manifest.permission.ACCESS_COARSE_LOCATION
-        }
-        val hasLocation = androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED ||
-                          androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
-
-        val ungranted = perms.filter { perm ->
-            if (perm == android.Manifest.permission.ACCESS_FINE_LOCATION || perm == android.Manifest.permission.ACCESS_COARSE_LOCATION) {
-                !hasLocation
-            } else {
-                androidx.core.content.ContextCompat.checkSelfPermission(this, perm) != android.content.pm.PackageManager.PERMISSION_GRANTED
-            }
-        }.distinct()
-
-        if (ungranted.isEmpty()) {
-            val polled = pendingAndroidPermissions.poll()
-            polled?.second?.grant()
-            isRequestingAndroidPermission = false
-            processNextAndroidPermissionRequest()
-        } else {
-            androidPermissionsLauncher.launch(ungranted.toTypedArray())
-        }
-    }
+    ) = promptHostDelegate.requestAndroidPermissions(permissions, callback)
 
     private var currentConfig by androidx.compose.runtime.mutableStateOf(android.content.res.Configuration())
 

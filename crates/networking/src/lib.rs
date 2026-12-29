@@ -145,11 +145,7 @@ impl HtmlExtractor {
             }
         }
 
-        let raw_snippet = if html.len() > 500 {
-            html[..500].to_string()
-        } else {
-            html.to_string()
-        };
+        let raw_snippet: String = html.chars().take(500).collect();
 
         ParsedWebPage {
             url: url.to_string(),
@@ -197,7 +193,7 @@ impl SovereignNetworkingEngine {
         let http = Arc::new(SovereignHttpClient::new(dns.clone()));
         let search_api = Arc::new(SearchApiClient::new(
             http.clone(),
-            "http://search.azokle.com",
+            "https://search.azokle.com",
         ));
 
         Self {
@@ -228,5 +224,14 @@ mod tests {
     fn test_networking_engine_init() {
         let engine = SovereignNetworkingEngine::new();
         assert_eq!(engine.dns.get_provider(), DnsProvider::Cloudflare);
+    }
+
+    #[test]
+    fn test_html_parsing_multibyte_utf8_snippet_no_panic() {
+        let multibyte_prefix = "😀".repeat(150); // 600 UTF-8 bytes, 150 chars
+        let html = format!("<html><head><title>UTF8</title></head><body>{}</body></html>", multibyte_prefix);
+        let parsed = HtmlExtractor::parse_html("https://example.com", &html);
+        assert_eq!(parsed.title, "UTF8");
+        assert_eq!(parsed.raw_html_snippet.chars().count(), 500.min(html.chars().count()));
     }
 }

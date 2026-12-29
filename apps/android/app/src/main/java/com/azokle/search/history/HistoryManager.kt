@@ -158,12 +158,16 @@ object HistoryManager {
      * Records a search query in history.
      */
     fun recordSearch(query: String, searchUrl: String, isPrivate: Boolean = false) {
-        if (isIncinerating.get() || isPrivate || query.isBlank()) return
+        val active = com.azokle.search.tabs.TabManager.activeTab
+        val isProtectedSession = isPrivate ||
+            com.azokle.search.tor.TorCircuitManager.isTorActive ||
+            (active != null && (active.isPrivate || active.isTor))
+        if (isIncinerating.get() || isProtectedSession || query.isBlank()) return
         val context = appContext ?: return
 
         scope.launch {
             if (isIncinerating.get()) return@launch
-            AzokleCore.recordHistoryVisit(query.trim(), searchUrl, isPrivate)
+            AzokleCore.recordHistoryVisit(query.trim(), searchUrl, false)
             refreshFromRust(context)
             database?.recordPlaceVisit(
                 url = searchUrl,
@@ -232,7 +236,6 @@ object HistoryManager {
      */
     fun deleteEntry(id: String, url: String? = null) {
         val context = appContext ?: return
-        saveJob?.cancel()
         scope.launch {
             kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                 AzokleCore.deleteHistoryEntry(id)
@@ -268,7 +271,6 @@ object HistoryManager {
      */
     fun deleteItems(items: List<HistoryItem>) {
         val context = appContext ?: return
-        saveJob?.cancel()
         scope.launch {
             kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                 val urls = items.map { it.url }.filter { it.isNotBlank() }
@@ -300,7 +302,6 @@ object HistoryManager {
         }
         val startOfToday = calendar.timeInMillis
         val now = System.currentTimeMillis()
-        saveJob?.cancel()
         scope.launch {
             kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                 AzokleCore.clearHistoryRange(startOfToday, now)
@@ -322,7 +323,6 @@ object HistoryManager {
      */
     fun clearAllSync(context: Context) {
         isIncinerating.set(true)
-        saveJob?.cancel()
 
         _history.value = emptyList()
         try {
@@ -358,7 +358,6 @@ object HistoryManager {
     fun clearAll() {
         val context = appContext ?: return
         clearInMemoryHistory()
-        saveJob?.cancel()
         scope.launch {
             kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                 clearAllSync(context)
@@ -419,8 +418,6 @@ object HistoryManager {
             Log.e(TAG, "Failed to refresh history: ${t.message}")
         }
     }
-
-    private var saveJob: kotlinx.coroutines.Job? = null
 
     /**
      * Loads history on application initialization.

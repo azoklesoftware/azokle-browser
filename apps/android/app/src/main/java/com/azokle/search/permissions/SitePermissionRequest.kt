@@ -67,6 +67,11 @@ enum class SitePermissionType(
         description = "Store persistent offline browsing data",
         icon = Icons.Default.Storage
     ),
+    STORAGE_ACCESS(
+        displayName = "Embedded Site Storage",
+        description = "Allow embedded content to access first-party cookies",
+        icon = Icons.Default.Storage
+    ),
     AUTOPLAY(
         displayName = "Autoplay",
         description = "Allow videos with audio to play automatically",
@@ -137,7 +142,9 @@ data class SitePermissionRequest(
     val contentCallback: ((Int) -> Unit)? = null,
     val clipboardCallback: ((org.mozilla.geckoview.AllowOrDeny) -> Unit)? = null
 ) {
-    private val isResolved = AtomicBoolean(false)
+    private val mediaResolved = AtomicBoolean(false)
+    private val contentResolved = AtomicBoolean(false)
+    private val clipboardResolved = AtomicBoolean(false)
 
     /**
      * Executes the grant media operation.
@@ -146,7 +153,7 @@ data class SitePermissionRequest(
         video: GeckoSession.PermissionDelegate.MediaSource?,
         audio: GeckoSession.PermissionDelegate.MediaSource?
     ) {
-        if (mediaCallback != null && isResolved.compareAndSet(false, true)) {
+        if (mediaCallback != null && mediaResolved.compareAndSet(false, true)) {
             try {
                 mediaCallback.grant(video, audio)
             } catch (e: Exception) {
@@ -159,7 +166,7 @@ data class SitePermissionRequest(
      * Executes the grant content operation.
      */
     fun grantContent(grantValue: Int = GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW) {
-        if (contentCallback != null && isResolved.compareAndSet(false, true)) {
+        if (contentCallback != null && contentResolved.compareAndSet(false, true)) {
             try {
                 contentCallback.invoke(grantValue)
             } catch (e: Exception) {
@@ -172,7 +179,7 @@ data class SitePermissionRequest(
      * Executes the grant clipboard operation.
      */
     fun grantClipboard(allowOrDeny: org.mozilla.geckoview.AllowOrDeny = org.mozilla.geckoview.AllowOrDeny.ALLOW) {
-        if (clipboardCallback != null && isResolved.compareAndSet(false, true)) {
+        if (clipboardCallback != null && clipboardResolved.compareAndSet(false, true)) {
             try {
                 clipboardCallback.invoke(allowOrDeny)
             } catch (e: Exception) {
@@ -185,22 +192,18 @@ data class SitePermissionRequest(
      * Executes the reject operation.
      */
     fun reject(denyValue: Int = GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY) {
-        if (isResolved.compareAndSet(false, true)) {
-            try {
+        try {
+            if (mediaResolved.compareAndSet(false, true)) {
                 mediaCallback?.reject()
-            } catch (e: Exception) {
-                android.util.Log.e("SitePermissionRequest", "mediaCallback.reject error: ${e.message}")
             }
-            try {
+            if (contentResolved.compareAndSet(false, true)) {
                 contentCallback?.invoke(denyValue)
-            } catch (e: Exception) {
-                android.util.Log.e("SitePermissionRequest", "contentCallback reject error: ${e.message}")
             }
-            try {
+            if (clipboardResolved.compareAndSet(false, true)) {
                 clipboardCallback?.invoke(org.mozilla.geckoview.AllowOrDeny.DENY)
-            } catch (e: Exception) {
-                android.util.Log.e("SitePermissionRequest", "clipboardCallback reject error: ${e.message}")
             }
+        } catch (e: Exception) {
+            android.util.Log.e("SitePermissionRequest", "reject error: ${e.message}")
         }
     }
 }

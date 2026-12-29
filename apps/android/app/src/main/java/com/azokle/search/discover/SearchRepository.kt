@@ -72,20 +72,14 @@ class SearchRepository(
     }
 
     private fun getClient(): OkHttpClient {
-        if (com.azokle.search.tor.TorCircuitManager.isTorActive) {
-            val socksProxy = java.net.Proxy(
-                java.net.Proxy.Type.SOCKS,
-                java.net.InetSocketAddress.createUnresolved("127.0.0.1", com.azokle.search.tor.TorCircuitManager.socksPort)
+        return if (com.azokle.search.tor.TorCircuitManager.isTorActive) {
+            com.azokle.search.core.DnsOverHttpsManager.getTorAwareClient(
+                forceTor = true,
+                followRedirects = true
             )
-            return OkHttpClient.Builder()
-                .proxy(socksProxy)
-                .dns(com.azokle.search.tor.TorRemoteDns)
-                .connectTimeout(15, TimeUnit.SECONDS)
-                .readTimeout(15, TimeUnit.SECONDS)
-                .retryOnConnectionFailure(true)
-                .build()
+        } else {
+            sharedClient
         }
-        return sharedClient
     }
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()

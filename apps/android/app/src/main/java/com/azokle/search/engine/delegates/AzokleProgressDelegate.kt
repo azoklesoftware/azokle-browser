@@ -60,13 +60,19 @@ class AzokleProgressDelegate(
 ) : GeckoSession.ProgressDelegate {
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    @Volatile
+    private var released = false
+
+    fun release() {
+        released = true
+        mainHandler.removeCallbacksAndMessages(null)
+    }
 
     /**
      * Handles on page start events.
      */
     override fun onPageStart(session: GeckoSession, url: String) {
         val swipeRefresh = swipeRefreshProvider()
-        swipeRefresh?.isPageLoading = true
         swipeRefresh?.currentUrl = url
         swipeRefresh?.currentScrollY = 0
         swipeRefresh?.isContentAtTop = true
@@ -101,7 +107,6 @@ class AzokleProgressDelegate(
      */
     override fun onPageStop(session: GeckoSession, success: Boolean) {
         val swipeRefresh = swipeRefreshProvider()
-        swipeRefresh?.isPageLoading = false
 
         mainHandler.post {
             val view = viewProvider()
@@ -160,7 +165,9 @@ class AzokleProgressDelegate(
      * Executes the capture thumbnail operation.
      */
     private fun captureThumbnail() {
+        if (released) return
         mainHandler.postDelayed({
+            if (released) return@postDelayed
             try {
                 val view = viewProvider() ?: return@postDelayed
                 val activity = view.context as? Activity
@@ -195,7 +202,9 @@ class AzokleProgressDelegate(
                             else TabManager.updateActiveTabThumbnail(texBmp)
                             copyDispatched = true
                         }
-                    } catch (e: Exception) {}
+                    } catch (e: Exception) {
+                        android.util.Log.w("AzokleProgressDelegate", "Failed TextureView bitmap copy", e)
+                    }
                 }
                 val currentSurfaceView = surfaceView
                 if (!copyDispatched && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && currentSurfaceView?.holder?.surface?.isValid == true) {
@@ -215,6 +224,7 @@ class AzokleProgressDelegate(
                         )
                         copyDispatched = true
                     } catch (e: Exception) {
+                        android.util.Log.w("AzokleProgressDelegate", "PixelCopy failed", e)
                         copyDispatched = false
                     }
                 }
@@ -222,7 +232,7 @@ class AzokleProgressDelegate(
                     bitmap.recycle()
                 }
             } catch (e: Exception) {
-                // Ignore
+                android.util.Log.w("AzokleProgressDelegate", "captureThumbnail failed", e)
             }
         }, 450)
     }

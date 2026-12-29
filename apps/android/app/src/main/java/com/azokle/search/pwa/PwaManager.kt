@@ -43,8 +43,10 @@ data class TabPwaState(
 object PwaManager {
     private const val TAG = "PwaManager"
 
-    private val scope = CoroutineScope(Dispatchers.IO)
+    private val scope = CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
     private val tabStateMap = ConcurrentHashMap<String, TabPwaState>()
+    @Volatile
+    private var currentActiveTabId: String? = null
 
     private val _activeTabPwaState = MutableStateFlow<TabPwaState?>(null)
     val activeTabPwaState: StateFlow<TabPwaState?> = _activeTabPwaState.asStateFlow()
@@ -62,6 +64,7 @@ object PwaManager {
      * Handles on page started events.
      */
     fun onPageStarted(tabId: String, url: String) {
+        currentActiveTabId = tabId
         val newState = TabPwaState(
             currentUrl = url,
             pageTitle = "",
@@ -187,7 +190,9 @@ object PwaManager {
                 )
 
                 tabStateMap[tabId] = state
-                _activeTabPwaState.value = state
+                if (currentActiveTabId == null || currentActiveTabId == tabId) {
+                    _activeTabPwaState.value = state
+                }
             } catch (e: Exception) {
                 android.util.Log.e(TAG, "Error processing manifest discovery: ${e.message}")
             }

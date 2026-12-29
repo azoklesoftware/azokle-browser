@@ -46,18 +46,24 @@ object ToastManager {
     private val _currentToast = MutableStateFlow<ToastMessage?>(null)
     val currentToast = _currentToast.asStateFlow()
 
-    private val scope = CoroutineScope(Dispatchers.Main)
+    private val scope = CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Main.immediate)
     private var dismissJob: Job? = null
 
     /**
      * Executes the show operation.
      */
+    @Synchronized
     fun show(message: String, type: ToastType = ToastType.INFO, durationMs: Long = 2500L) {
         dismissJob?.cancel()
-        _currentToast.value = ToastMessage(message = message, type = type, durationMs = durationMs)
+        val msg = ToastMessage(message = message, type = type, durationMs = durationMs)
+        _currentToast.value = msg
         dismissJob = scope.launch {
             delay(durationMs)
-            _currentToast.value = null
+            synchronized(this@ToastManager) {
+                if (_currentToast.value?.id == msg.id) {
+                    _currentToast.value = null
+                }
+            }
         }
     }
 

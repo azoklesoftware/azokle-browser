@@ -63,7 +63,7 @@ object TabManager {
 
     private val sessionMap = ConcurrentHashMap<String, GeckoSession>()
     private val loadedUrls = ConcurrentHashMap<String, String>()
-    private val scope = CoroutineScope(Dispatchers.IO)
+    private val scope = CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
 
     /**
      * Retrieves the tab.
@@ -534,10 +534,18 @@ object TabManager {
      */
     fun updateActiveTab(url: String, title: String) {
         val currentId = _activeTabId.value ?: return
+        updateTabState(currentId, url, title)
+    }
+
+    /**
+     * Updates URL/title strictly for the specified tabId so background tabs cannot overwrite foreground tab state.
+     */
+    fun updateTabState(tabId: String?, url: String, title: String) {
+        if (tabId.isNullOrBlank()) return
         var hasChanged = false
         _tabs.update { list ->
             list.map { tab ->
-                if (tab.id == currentId) {
+                if (tab.id == tabId) {
                     val newUrl = if (url.isNotBlank() || title == "New Tab") url else tab.url
                     val newTitle = if (title.isNotBlank()) title else tab.title
                     if (newUrl != tab.url || newTitle != tab.title) {
@@ -1162,10 +1170,20 @@ object TabManager {
                 val (sqliteTabs, sqliteGroups, sqliteActiveId) = db.loadTabsSession()
 
                 if (sqliteTabs.isNotEmpty()) {
-                    _tabs.value = sqliteTabs
-                    _groups.value = sqliteGroups
-                    val targetId = if (sqliteTabs.any { it.id == sqliteActiveId }) sqliteActiveId else sqliteTabs.first().id
-                    _activeTabId.value = targetId
+                    synchronized(this@TabManager) {
+                        val existingNonDefault = _tabs.value.filter { it.url.isNotBlank() && sqliteTabs.none { s -> s.id == it.id } }
+                        val mergedTabs = sqliteTabs + existingNonDefault
+                        _tabs.value = mergedTabs
+                        _groups.value = sqliteGroups
+                        val currentActive = _activeTabId.value
+                        val preserveColdStart = existingNonDefault.any { it.id == currentActive }
+                        val targetId = when {
+                            preserveColdStart -> currentActive
+                            sqliteTabs.any { it.id == sqliteActiveId } -> sqliteActiveId
+                            else -> mergedTabs.first().id
+                        }
+                        _activeTabId.value = targetId
+                    }
                     Log.d(TAG, "Successfully restored ${sqliteTabs.size} tabs and ${sqliteGroups.size} groups from SQLite")
                     return@launch
                 }

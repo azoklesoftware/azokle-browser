@@ -19,8 +19,19 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        maven { url = uri("https://maven.mozilla.org/maven2/") }
-        maven { url = uri("https://raw.githubusercontent.com/guardianproject/gpmaven/master") }
+        maven {
+            url = uri("https://maven.mozilla.org/maven2/")
+            content {
+                includeGroupByRegex("org\\.mozilla.*")
+            }
+        }
+        maven {
+            url = uri("https://raw.githubusercontent.com/guardianproject/gpmaven/master")
+            content {
+                includeGroupByRegex("info\\.guardianproject.*")
+                includeGroupByRegex("org\\.torproject.*")
+            }
+        }
     }
 }
 

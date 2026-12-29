@@ -78,156 +78,18 @@
         if (window.__azokle_main_world_initialized) return;
         window.__azokle_main_world_initialized = true;
 
-        // 0. Native Function Stub Engine (prevents anti-adblock detection via Function.prototype.toString)
+        var host = location.hostname;
+        var isYouTube = host === 'youtube.com' ||
+                        host.endsWith('.youtube.com') ||
+                        host === 'youtube-nocookie.com' ||
+                        host.endsWith('.youtube-nocookie.com');
+        if (!isYouTube) return;
+
+        var makeNativeFn = function(fn) { return fn; };
+
+        // YouTube Ad Annihilation (Brave-Core style response sanitizer)
         try {
-            var nativeToString = Function.prototype.toString;
-            var customNativeFns = new WeakSet();
-            var makeNativeFn = function(fn, name) {
-                if (typeof fn !== 'function') return fn;
-                customNativeFns.add(fn);
-                if (name) {
-                    try {
-                        Object.defineProperty(fn, 'name', { value: name, configurable: true });
-                    } catch(e) {}
-                }
-                return fn;
-            };
-
-            var patchedToString = function toString() {
-                if (customNativeFns.has(this)) {
-                    return 'function ' + (this.name || '') + '() { [native code] }';
-                }
-                return nativeToString.apply(this, arguments);
-            };
-            customNativeFns.add(patchedToString);
-            Function.prototype.toString = patchedToString;
-        } catch(e) {
-            var makeNativeFn = function(fn) { return fn; };
-        }
-
-        // 1. Defuse anti-adblock honeypots & bait variables
-        try {
-            var dummyFn = makeNativeFn(function() {}, '');
-
-            // Ad Status & Ad Blocker Detection Traps
-            window.canRunAds = true;
-            window.isAdBlockActive = false;
-            window.adsBlocked = false;
-            window.adblocker = false;
-            window._adblock = false;
-            window.__adblocker = false;
-            window.showAds = true;
-            window.ads_blocked = false;
-            window.adBlockDetected = false;
-            window.hasAdblocker = false;
-            window.AdBlockEnabled = false;
-            window.google_ad_status = 1;
-            if (!window.google_ad_client) window.google_ad_client = 'ca-pub-0000000000000000';
-            if (!window.google_ad_modifications) window.google_ad_modifications = { eids: [] };
-
-            // Admiral & Publisher Firewall Defusers
-            window.admiral = makeNativeFn(function() {}, 'admiral');
-            window.admiral.loaded = true;
-            window.admiralLoaded = true;
-
-            // BlockAdBlock / FuckAdBlock / SnackAdBlock Universal Polyfill
-            var babStub = function() {
-                return {
-                    check: dummyFn,
-                    clearEvent: dummyFn,
-                    on: function(isDetected, fn) {
-                        if (!isDetected && typeof fn === 'function') {
-                            try { fn(); } catch(e) {}
-                        }
-                        return this;
-                    },
-                    onDetected: dummyFn,
-                    onNotDetected: function(fn) {
-                        if (typeof fn === 'function') {
-                            try { fn(); } catch(e) {}
-                        }
-                        return this;
-                    },
-                    setOption: function() { return this; }
-                };
-            };
-            makeNativeFn(babStub, 'BlockAdBlock');
-            if (typeof window.BlockAdBlock === 'undefined') {
-                window.BlockAdBlock = babStub;
-                window.blockAdBlock = new babStub();
-            }
-            if (typeof window.FuckAdBlock === 'undefined') {
-                window.FuckAdBlock = babStub;
-                window.fuckAdBlock = new babStub();
-            }
-            if (typeof window.SnackAdBlock === 'undefined') {
-                window.SnackAdBlock = babStub;
-                window.snackAdBlock = new babStub();
-            }
-
-            // Global Helper: abort-on-property-read & set-constant
-            window.__azokle_abort_on_property = function(prop) {
-                try {
-                    Object.defineProperty(window, prop, {
-                        get: function() { throw new ReferenceError(prop + ' is not accessible'); },
-                        set: function() {},
-                        configurable: true
-                    });
-                } catch(e) {}
-            };
-
-            window.__azokle_set_constant = function(prop, val) {
-                try {
-                    Object.defineProperty(window, prop, {
-                        value: val,
-                        writable: false,
-                        configurable: true
-                    });
-                } catch(e) {}
-            };
-        } catch(e) {}
-
-        // 2. YouTube Ad Annihilation (Brave-Core style response sanitizer)
-        try {
-            var host = location.hostname;
-            var isYouTube = host === 'youtube.com' ||
-                            host.endsWith('.youtube.com') ||
-                            host === 'youtube-nocookie.com' ||
-                            host.endsWith('.youtube-nocookie.com');
-
-            if (isYouTube) {
-                // Background & Lockscreen Playback: Spoof Page Visibility API in Main Execution Realm
-                try {
-                    Object.defineProperty(document, 'hidden', {
-                        get: function() { return false; },
-                        configurable: true
-                    });
-                    Object.defineProperty(document, 'visibilityState', {
-                        get: function() { return 'visible'; },
-                        configurable: true
-                    });
-                    Object.defineProperty(document, 'webkitVisibilityState', {
-                        get: function() { return 'visible'; },
-                        configurable: true
-                    });
-                    Object.defineProperty(document, 'webkitHidden', {
-                        get: function() { return false; },
-                        configurable: true
-                    });
-                    document.hasFocus = function() { return true; };
-                } catch(e) {}
-
-                // Intercept & neutralize visibility/lifecycle pause events in capture phase in Main Realm
-                var suppressVisibilityEvent = function(e) {
-                    if (e) {
-                        e.stopImmediatePropagation();
-                    }
-                };
-                document.addEventListener('visibilitychange', suppressVisibilityEvent, true);
-                window.addEventListener('visibilitychange', suppressVisibilityEvent, true);
-                document.addEventListener('webkitvisibilitychange', suppressVisibilityEvent, true);
-                window.addEventListener('webkitvisibilitychange', suppressVisibilityEvent, true);
-                window.addEventListener('pagehide', suppressVisibilityEvent, true);
+            if (true) {
 
                 var sanitizePlayerResponse = function(obj) {
                     if (!obj || typeof obj !== 'object') return obj;
@@ -466,14 +328,15 @@
         } catch(e) {}
     }
 
-    // Execute Main-World Injection
-    injectScriptletIntoPage(pageWorldPayload);
-
-    // Defense-in-depth: If GeckoView wrappedJSObject is accessible, apply properties directly
+    // Execute Main-World Injection strictly for YouTube player response sanitization
     try {
-        if (typeof window.wrappedJSObject !== 'undefined' && window.wrappedJSObject) {
-            window.wrappedJSObject.canRunAds = true;
-            window.wrappedJSObject.isAdBlockActive = false;
+        var host = location.hostname;
+        var shouldInjectYouTube = host === 'youtube.com' ||
+                                  host.endsWith('.youtube.com') ||
+                                  host === 'youtube-nocookie.com' ||
+                                  host.endsWith('.youtube-nocookie.com');
+        if (shouldInjectYouTube) {
+            injectScriptletIntoPage(pageWorldPayload);
         }
     } catch(e) {}
 
@@ -574,28 +437,30 @@
                     }
                 }
 
-                // Dismiss anti-adblock enforcement dialogs without destroying polymer DOM trees
+                // Dismiss anti-adblock enforcement dialogs strictly using enforcement selectors
                 var dismissBtn = document.querySelector(
                     'ytd-enforcement-message-view-model button, ' +
-                    'yt-playability-error-supported-renderers button, ' +
-                    '#dismiss-button, tp-yt-paper-dialog button, ' +
-                    'yt-button-renderer[dialog-dismiss] button'
+                    'yt-playability-error-supported-renderers button'
                 );
                 if (dismissBtn && typeof dismissBtn.click === 'function') {
                     try { dismissBtn.click(); } catch(e) {}
                 }
             };
 
-            // Event-driven observation on player containers
+            // Event-driven observation strictly on player container attributes
+            var ytAdTimer = null;
             var initObserver = function() {
                 var player = document.getElementById('movie_player') ||
-                             document.querySelector('.html5-video-player') ||
-                             document.body;
+                             document.querySelector('.html5-video-player');
                 if (player) {
                     var obs = new MutationObserver(function() {
-                        handleYouTubePlayerState();
+                        if (ytAdTimer) return;
+                        ytAdTimer = setTimeout(function() {
+                            ytAdTimer = null;
+                            handleYouTubePlayerState();
+                        }, 120);
                     });
-                    obs.observe(player, { attributes: true, attributeFilter: ['class'], childList: true, subtree: true });
+                    obs.observe(player, { attributes: true, attributeFilter: ['class'] });
                 }
             };
 

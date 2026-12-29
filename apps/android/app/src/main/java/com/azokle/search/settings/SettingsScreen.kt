@@ -78,8 +78,6 @@ import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.SystemUpdate
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import org.mozilla.geckoview.ContentBlocking
 import org.mozilla.geckoview.StorageController
@@ -123,7 +121,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.azokle.search.R
 import com.azokle.search.common.components.ToastManager
 import com.azokle.search.common.theme.AzokleBreakpoints
@@ -196,15 +196,24 @@ fun SettingsScreen(
             ToastManager.show("Export cancelled")
             return@rememberLauncherForActivityResult
         }
-        try {
-            val json = EncryptedVaultManager.getInstance(context).exportFullBackupJson()
-            context.contentResolver.openOutputStream(targetUri)?.use { out ->
-                out.write(json.toByteArray(Charsets.UTF_8))
-                out.flush()
+        coroutineScope.launch {
+            val exported = withContext(Dispatchers.IO) {
+                try {
+                    val json = EncryptedVaultManager.getInstance(context).exportFullBackupJson()
+                    context.contentResolver.openOutputStream(targetUri)?.use { out ->
+                        out.write(json.toByteArray(Charsets.UTF_8))
+                        out.flush()
+                        true
+                    } ?: false
+                } catch (_: Exception) {
+                    false
+                }
             }
-            ToastManager.showSuccess("Vault backup exported to file")
-        } catch (_: Exception) {
-            ToastManager.showError("Failed to export vault backup")
+            if (exported) {
+                ToastManager.showSuccess("Vault backup exported to file")
+            } else {
+                ToastManager.showError("Failed to export vault backup")
+            }
         }
     }
 
@@ -934,16 +943,20 @@ fun SettingsScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        try {
-                            context.cacheDir.deleteRecursively()
-                        } catch (_: Exception) {}
+                        showClearCacheDialog = false
+                        coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                            try {
+                                context.cacheDir.deleteRecursively()
+                            } catch (e: Exception) {
+                                android.util.Log.w("SettingsScreen", "Error clearing cacheDir: ${e.message}")
+                            }
+                        }
                         GeckoEngineManager.clearAllCookiesAndSiteData(
                             context = context,
                             flags = StorageController.ClearFlags.NETWORK_CACHE
                         ) {
                             ToastManager.showSuccess("Web cache cleared")
                         }
-                        showClearCacheDialog = false
                     }
                 ) {
                     Text("Clear", color = colors.statusDestructive, fontWeight = FontWeight.Bold)
@@ -1165,8 +1178,11 @@ fun SettingsScreen(
                             onDismiss()
                             onBurnData()
                         } else {
-                            coroutineScope.launch {
-                                com.azokle.search.incineration.DataBurnEngine.executeFullDeepBurn(context)
+                            val appCtx = context.applicationContext ?: context
+                            kotlinx.coroutines.CoroutineScope(
+                                kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
+                            ).launch {
+                                com.azokle.search.incineration.DataBurnEngine.executeFullDeepBurn(appCtx)
                                 ToastManager.showSuccess("Data incinerated permanently")
                             }
                         }

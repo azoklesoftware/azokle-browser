@@ -220,8 +220,3 @@ fun FaviconImage(
         }
     }
 }
-
-/**
- * Checks whether null ex or blank.
- */
-private fun String?.isNullExOrBlank(): Boolean = this == null || this.isBlank()

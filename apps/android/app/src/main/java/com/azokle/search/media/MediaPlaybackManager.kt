@@ -261,7 +261,7 @@ object MediaPlaybackManager {
         registerNoisyReceiver()
         val ctx = appContext
         if (ctx != null) {
-            val allowBackground = com.azokle.search.common.util.PreferencesManager(ctx).isBackgroundAudioEnabled()
+            val allowBackground = com.azokle.search.common.util.PreferencesManager.getInstance(ctx).isBackgroundAudioEnabled()
             if (allowBackground) {
                 MediaPlaybackService.start(ctx)
             }
@@ -311,7 +311,7 @@ object MediaPlaybackManager {
         updatePlaybackStateCompat(status, currentPositionMs, _mediaState.value.metadata.playbackRate)
 
         val ctx = appContext ?: return
-        val allowBackground = com.azokle.search.common.util.PreferencesManager(ctx).isBackgroundAudioEnabled()
+        val allowBackground = com.azokle.search.common.util.PreferencesManager.getInstance(ctx).isBackgroundAudioEnabled()
 
         if (status == PlaybackStatus.PLAYING || status == PlaybackStatus.PAUSED || status == PlaybackStatus.BUFFERING) {
             requestAudioFocus()
@@ -566,13 +566,15 @@ object MediaPlaybackManager {
         val ctx = appContext ?: return
         if (!isNoisyReceiverRegistered) {
             try {
-                ctx.registerReceiver(
+                androidx.core.content.ContextCompat.registerReceiver(
+                    ctx,
                     noisyAudioReceiver,
-                    IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+                    IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+                    androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
                 )
                 isNoisyReceiverRegistered = true
             } catch (e: Exception) {
-                // Safe fallback
+                android.util.Log.w(TAG, "registerNoisyReceiver error: ${e.message}")
             }
         }
     }
@@ -687,6 +689,8 @@ object MediaPlaybackManager {
      * Executes the release operation.
      */
     fun release(context: Context) {
+        artworkDownloadJob?.cancel()
+        artworkDownloadJob = null
         stop()
         if (isPipReceiverRegistered) {
             try {

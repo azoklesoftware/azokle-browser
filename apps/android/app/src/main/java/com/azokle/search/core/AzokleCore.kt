@@ -58,6 +58,8 @@ object AzokleCore {
     private var isNativeLoaded = false
     private var isInitialized = false
 
+    fun isNativeAvailable(): Boolean = isNativeLoaded
+
     private val _isReady = MutableStateFlow(false)
     val isReady: StateFlow<Boolean> = _isReady.asStateFlow()
 
@@ -197,7 +199,7 @@ object AzokleCore {
         if (isInitialized || !isNativeLoaded) return
         isInitialized = true
 
-        CoroutineScope(Dispatchers.IO).launch {
+        coreScope.launch(Dispatchers.IO) {
             try {
                 val cacheFile = java.io.File(context.filesDir, "adblock_engine.dat")
                 val versionFile = java.io.File(context.filesDir, "adblock_engine_version.txt")
@@ -471,8 +473,10 @@ object AzokleCore {
             if (!isExc && url.contains("://")) {
                 val host = url.substringAfter("://").substringBefore('/').substringBefore('?').substringBefore(':').lowercase()
                 if (isSuspectedCloakedTracker(host)) {
-                    val canonicalHost = DnsOverHttpsManager.resolveCname(host)
-                    if (canonicalHost != null && canonicalHost != host) {
+                    val canonicalHost = DnsOverHttpsManager.resolveCnameCachedOnly(host)
+                    if (canonicalHost == null) {
+                        DnsOverHttpsManager.prefetchCnameAsync(host)
+                    } else if (canonicalHost != host) {
                         val uncloakedUrl = url.replaceFirst("://$host", "://$canonicalHost", ignoreCase = true)
                         val uncloakedDecision = checkUrlFast(uncloakedUrl, sourceOrigin, true)
                         if ((uncloakedDecision and 1L) != 0L) {

@@ -60,7 +60,7 @@ object DataBurnEngine {
     private const val TABS_STATE_FILE = "tabs_state.json"
     private const val HISTORY_FILE = "azokle_browser_history.json"
     private const val LEGACY_HISTORY_FILE = "history.json"
-    private const val DOWNLOADS_FILE = "downloads.json"
+    private const val DOWNLOADS_FILE = "downloads_history.json"
 
     private val _isBurning = java.util.concurrent.atomic.AtomicBoolean(false)
     /**
@@ -137,7 +137,7 @@ object DataBurnEngine {
 
             // Layer 6: Downloads History & Cryptographic Shredding of Private Sandboxed Downloads
             try {
-                DownloadManager.clearAllHistory(context)
+                DownloadManager.clearAllSync(context)
                 DownloadManager.shredPrivateDownloads(context)
                 val downloadsFile = File(context.filesDir, DOWNLOADS_FILE)
                 if (downloadsFile.exists()) {
@@ -200,9 +200,9 @@ object DataBurnEngine {
                 com.azokle.search.passkey.PasskeyVaultManager.getInstance(context).clearAll()
                 // AZK-VULN-24: Purge Sovereign Password Vault in-memory decrypted logins and encrypted storage
                 com.azokle.search.vault.PasswordVaultManager.clearAllLogins(context)
-                System.gc()
-                Runtime.getRuntime().gc()
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                Log.w(TAG, "Error during final in-memory sanitization: ${e.message}")
+            }
 
 
             Log.i(TAG, "Forensic-grade data burn completed successfully.")

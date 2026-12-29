@@ -292,46 +292,22 @@ object PasswordVaultManager {
     @Synchronized
     fun init(context: Context) {
         if (isInitialized && encryptedPrefs != null) return
-        val appContext = context.applicationContext
-        var lastException: Exception? = null
-
-        for (attempt in 1..3) {
-            try {
-                val masterKey = MasterKey.Builder(appContext)
-                    .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-                    .build()
-
-                encryptedPrefs = EncryptedSharedPreferences.create(
-                    appContext,
-                    PREFS_FILE,
-                    masterKey,
-                    EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-                    EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-                )
-                loadLogins()
-                isInitialized = true
-                isVaultAvailable = true
-                return
-            } catch (e: Exception) {
-                lastException = e
-                android.util.Log.w("PasswordVaultManager", "Keystore init attempt $attempt/3 failed: ${e.message}")
-                try {
-                    Thread.sleep(50L * attempt)
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                }
-            }
-        }
-
-        // FAIL CLOSED (H-7): Do NOT delete the Keystore master key, do NOT delete the preference file,
-        // and NEVER create an unencrypted plaintext SharedPreferences file.
-        android.util.Log.e(
-            "PasswordVaultManager",
-            "Keystore master key error or hardware unavailable. Vault remaining locked in encrypted state: ${lastException?.message}"
+        val res = com.azokle.search.core.EncryptedPrefsFactory.create(
+            context = context,
+            fileName = PREFS_FILE,
+            logTag = "PasswordVaultManager"
         )
-        encryptedPrefs = null
-        isInitialized = true
-        isVaultAvailable = false
+        if (res.isEncrypted) {
+            encryptedPrefs = res.prefs
+            loadLogins()
+            isInitialized = true
+            isVaultAvailable = true
+        } else {
+            // FAIL CLOSED (H-7): Keep encryptedPrefs null so logins cannot be persisted unencrypted on disk
+            encryptedPrefs = null
+            isInitialized = true
+            isVaultAvailable = false
+        }
     }
 
     /**

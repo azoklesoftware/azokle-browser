@@ -42,7 +42,8 @@
     }
   ],
   "web_accessible_resources": [
-    "surrogates/*"
+    "surrogates/*",
+    "scriptlets/defuser_main.js"
   ],
   "incognito": "spanning",
   "permissions": [

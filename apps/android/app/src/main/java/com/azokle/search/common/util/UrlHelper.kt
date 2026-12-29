@@ -64,6 +64,29 @@ object UrlHelper {
         return null
     }
 
+    fun extractCleanHost(rawUrl: String, stripWww: Boolean = true): String {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isBlank()) return ""
+        val host = try {
+            java.net.URI(trimmed).host?.takeIf { it.isNotBlank() }
+        } catch (_: Exception) {
+            null
+        } ?: try {
+            Uri.parse(trimmed).host?.takeIf { it.isNotBlank() }
+        } catch (_: Exception) {
+            null
+        } ?: run {
+            trimmed.substringAfter("://", trimmed)
+                .substringBefore('/')
+                .substringBefore('?')
+                .substringBefore('#')
+                .substringAfterLast('@')
+                .substringBefore(':')
+        }
+        val cleaned = host.replace(Regex("""[\u200E\u200F\u202A-\u202E\u2066-\u2069]"""), "").trim()
+        return if (stripWww) cleaned.removePrefix("www.") else cleaned
+    }
+
     /**
      * Checks whether allowed scheme.
      */

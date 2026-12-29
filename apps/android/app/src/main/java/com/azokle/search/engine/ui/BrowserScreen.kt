@@ -822,19 +822,25 @@ fun BrowserScreen(
                                 },
                                 onShieldClick = { showShieldSheet = true },
                                 onReaderModeClick = {
+                                    val requestedTabId = activeTabId
+                                    val requestedUrl = currentUrl
                                     scope.launch {
-                                        val cached = ReaderExtractor.getCachedArticle(currentUrl)
+                                        val cached = ReaderExtractor.getCachedArticle(requestedUrl)
                                         if (cached != null) {
-                                            activeArticleReader = cached
+                                            if (activeTabId == requestedTabId && currentUrl == requestedUrl) {
+                                                activeArticleReader = cached
+                                            }
                                         } else {
                                             ToastManager.show("Extracting reader view...")
                                             val article = ReaderExtractor.extractArticleFromUrl(
-                                                url = currentUrl,
+                                                url = requestedUrl,
                                                 fallbackTitle = currentTitle,
                                                 isTor = isCurrentTabTor,
                                                 socksPort = TorCircuitManager.socksPort
                                             )
-                                            activeArticleReader = article
+                                            if (activeTabId == requestedTabId && currentUrl == requestedUrl) {
+                                                activeArticleReader = article
+                                            }
                                         }
                                     }
                                 },
@@ -1316,19 +1322,27 @@ fun BrowserScreen(
                             },
                             onOpenReaderMode = {
                                 showMenuSheet = false
+                                val requestedTabId = activeTabId
+                                val requestedUrl = currentUrl
+                                val requestedTitle = currentTitle
+                                val requestedTor = isCurrentTabTor
                                 scope.launch {
-                                    val cached = ReaderExtractor.getCachedArticle(currentUrl)
+                                    val cached = ReaderExtractor.getCachedArticle(requestedUrl)
                                     if (cached != null) {
-                                        activeArticleReader = cached
+                                        if (activeTabId == requestedTabId && currentUrl == requestedUrl) {
+                                            activeArticleReader = cached
+                                        }
                                     } else {
                                         ToastManager.show("Extracting reader view...")
                                         val article = ReaderExtractor.extractArticleFromUrl(
-                                            url = currentUrl,
-                                            fallbackTitle = currentTitle,
-                                            isTor = isCurrentTabTor,
+                                            url = requestedUrl,
+                                            fallbackTitle = requestedTitle,
+                                            isTor = requestedTor,
                                             socksPort = TorCircuitManager.socksPort
                                         )
-                                        activeArticleReader = article
+                                        if (activeTabId == requestedTabId && currentUrl == requestedUrl) {
+                                            activeArticleReader = article
+                                        }
                                     }
                                 }
                             },
@@ -1454,151 +1468,12 @@ fun BrowserScreen(
             onDismissUrlEditSheet = { showUrlEditSheet = false },
             selectedSearchEngine = homeUiState?.selectedSearchEngine ?: "azokle",
             onSelectSearchEngine = { engineId -> viewModel?.setSearchEngine(engineId) },
-            showMenuSheet = showMenuSheet,
             isDesktopMode = isDesktopMode,
             isBookmarked = isBookmarked,
             blockedTrackersCount = shieldStats.adsBlockedCount,
-            onReloadMenu = {
-                showMenuSheet = false
-                currentError = null
-                if (currentUrl.isBlank() || currentUrl == "about:home" || currentUrl == "about:blank" || currentUrl == "about:tor") {
-                    val next = WallpaperManager.rotateWallpaper()
-                    activeTabId?.let { id -> TabManager.updateTabWallpaper(id, next) }
-                    ToastManager.show("Wallpaper refreshed")
-                } else {
-                    geckoSession?.reload()
-                }
-            },
-            onToggleBookmarkMenu = {
-                val added = vaultManager.toggleBookmark(currentTitle, currentUrl)
-                ToastManager.showSuccess(if (added) "Saved to Bookmarks" else "Removed from Bookmarks")
-            },
-            onShareMenu = {
-                showMenuSheet = false
-                val activeUrl = currentUrl.takeIf { it.isNotBlank() } ?: currentActiveTab?.url ?: ""
-                if (activeUrl.isNotBlank()) {
-                    activeSharePayload = SharePayload(url = activeUrl, title = currentTitle)
-                    showShareSheet = true
-                }
-            },
-            onToggleDesktopModeMenu = {
-                showMenuSheet = false
-                val activeUrl = currentUrl.takeIf { it.isNotBlank() } ?: currentActiveTab?.url ?: ""
-                if (activeUrl.isNotBlank() && activeUrl != "about:blank" && activeUrl != "about:home") {
-                    targetLoadingUrl = activeUrl
-                    isPageTransitioning = true
-                }
-                val newMode = TabManager.toggleDesktopMode(activeTabId)
-                isDesktopMode = newMode
-                currentError = null
-                geckoSession?.reload(GeckoSession.LOAD_FLAGS_BYPASS_CACHE)
-                ToastManager.show(if (newMode) "Desktop site enabled" else "Mobile site enabled")
-            },
-            onSaveAsPdfMenu = {
-                showMenuSheet = false
-                val session = geckoSession
-                if (session != null && session.isOpen) {
-                    GeckoEngineManager.printPageToPdf(
-                        context = context,
-                        session = session,
-                        title = currentTitle,
-                        url = currentUrl
-                    ) { file: File? ->
-                        if (file != null) {
-                            ToastManager.show("PDF saved: ${file.name}")
-                        } else {
-                            ToastManager.show("Failed to generate PDF")
-                        }
-                    }
-                } else {
-                    ToastManager.show("Page not loaded yet")
-                }
-            },
-            onOpenReaderModeMenu = {
-                showMenuSheet = false
-                scope.launch {
-                    val cached = ReaderExtractor.getCachedArticle(currentUrl)
-                    if (cached != null) {
-                        activeArticleReader = cached
-                    } else {
-                        ToastManager.show("Extracting reader view...")
-                        val article = ReaderExtractor.extractArticleFromUrl(
-                            url = currentUrl,
-                            fallbackTitle = currentTitle,
-                            isTor = isCurrentTabTor,
-                            socksPort = TorCircuitManager.socksPort
-                        )
-                        activeArticleReader = article
-                    }
-                }
-            },
-            onOpenFindInPageMenu = {
-                showMenuSheet = false
-                isFindInPageVisible = true
-                if (findInPageQuery.isNotBlank()) {
-                    executeFind(findInPageQuery)
-                }
-            },
-            onOpenBookmarksMenu = {
-                showMenuSheet = false
-                showBookmarksScreen = true
-            },
-            onOpenDownloadsMenu = {
-                showMenuSheet = false
-                showDownloadsScreen = true
-            },
-            onOpenHistoryMenu = {
-                showMenuSheet = false
-                showHistoryScreen = true
-            },
-            onOpenShieldMenu = {
-                showMenuSheet = false
-                showShieldSheet = true
-            },
-            onOpenNewTabMenu = {
-                showMenuSheet = false
-                val newId = TabManager.openTab("", "New Tab")
-                TabManager.selectTab(newId)
-                currentUrl = ""
-                currentTitle = "New Tab"
-                WallpaperManager.rotateWallpaper()
-            },
-            onOpenNewPrivateTabMenu = {
-                showMenuSheet = false
-                val newId = TabManager.openPrivateTab("", "Private Tab")
-                TabManager.selectTab(newId)
-                currentUrl = ""
-                currentTitle = "Private Tab"
-                WallpaperManager.rotateWallpaper()
-            },
-            onOpenTorWindowMenu = {
-                showMenuSheet = false
-                currentError = null
-                val newTorTabId = TabManager.openTorTab(context, "", "Tor Window")
-                val torTab = TabManager.tabs.value.find { it.id == newTorTabId }
-                if (torTab != null) {
-                    currentUrl = torTab.url
-                    currentTitle = torTab.title
-                }
-                WallpaperManager.rotateWallpaper()
-                ToastManager.showTor("Connecting to Isolated Tor Onion Network...")
-            },
-            onOpenSettingsMenu = {
-                showMenuSheet = false
-                showSettingsSheet = true
-            },
             pwaState = pwaState,
             showPwaInstallSheet = showPwaInstallSheet,
             onDismissPwaInstallSheet = { showPwaInstallSheet = false },
-            onInstallPwaMenu = {
-                showMenuSheet = false
-                showPwaInstallSheet = true
-            },
-            onBurnDataMenu = {
-                showMenuSheet = false
-                showBurnConfirmationSheet = true
-            },
-            onDismissMenuSheet = { showMenuSheet = false },
             showBookmarksScreen = showBookmarksScreen,
             onDismissBookmarksScreen = { showBookmarksScreen = false },
             onNavigateFromBookmarks = { targetUrl ->

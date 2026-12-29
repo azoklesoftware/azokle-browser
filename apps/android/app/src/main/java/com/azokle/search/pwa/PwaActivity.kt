@@ -114,6 +114,7 @@ import com.azokle.search.permissions.SitePermissionPromptSheet
 import com.azokle.search.permissions.SitePermissionRequest
 import com.azokle.search.permissions.SitePermissionState
 import com.azokle.search.permissions.SitePermissionsManager
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession
@@ -126,158 +127,17 @@ import com.azokle.search.engine.FilePromptHost
 
 class PwaActivity : FragmentActivity(), FilePromptHost, AndroidPermissionHost {
 
-    private var pendingFilePrompt: Pair<GeckoSession.PromptDelegate.FilePrompt, GeckoResult<GeckoSession.PromptDelegate.PromptResponse>>? = null
+    private val promptHostDelegate = com.azokle.search.engine.ActivityPromptHostDelegate(this)
 
-    private val filePickerLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { res ->
-        val pending = pendingFilePrompt
-        pendingFilePrompt = null
-        if (pending == null) return@registerForActivityResult
-        val (prompt, result) = pending
-
-        if (res.resultCode == Activity.RESULT_OK) {
-            val data = res.data
-            val singleUri = data?.data
-            val clipData = data?.clipData
-            if (clipData != null && clipData.itemCount > 0) {
-                val uris = Array(clipData.itemCount) { clipData.getItemAt(it).uri }
-                result.complete(prompt.confirm(this, uris))
-            } else if (singleUri != null) {
-                result.complete(prompt.confirm(this, singleUri))
-            } else {
-                result.complete(prompt.dismiss())
-            }
-        } else {
-            result.complete(prompt.dismiss())
-        }
-    }
-
-    private val pendingAndroidPermissions = java.util.concurrent.ConcurrentLinkedQueue<Pair<Array<String>, GeckoSession.PermissionDelegate.Callback>>()
-    private var isRequestingAndroidPermission = false
-
-    private val androidPermissionsLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { permissionsMap ->
-        val current = pendingAndroidPermissions.poll()
-        if (current != null) {
-            val (perms, cb) = current
-            val isLocationReq = perms.any {
-                it == android.Manifest.permission.ACCESS_FINE_LOCATION || it == android.Manifest.permission.ACCESS_COARSE_LOCATION
-            }
-            val locationOk = if (isLocationReq) {
-                (permissionsMap[android.Manifest.permission.ACCESS_FINE_LOCATION] == true) ||
-                    (permissionsMap[android.Manifest.permission.ACCESS_COARSE_LOCATION] == true) ||
-                    (androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED) ||
-                    (androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED)
-            } else true
-
-            val otherPerms = perms.filter {
-                it != android.Manifest.permission.ACCESS_FINE_LOCATION && it != android.Manifest.permission.ACCESS_COARSE_LOCATION
-            }
-            val otherOk = otherPerms.all {
-                permissionsMap[it] == true ||
-                    androidx.core.content.ContextCompat.checkSelfPermission(this, it) == android.content.pm.PackageManager.PERMISSION_GRANTED
-            }
-
-            if (locationOk && otherOk) {
-                cb.grant()
-            } else {
-                cb.reject()
-            }
-        }
-        isRequestingAndroidPermission = false
-        processNextAndroidPermissionRequest()
-    }
+    override fun launchFilePicker(
+        prompt: GeckoSession.PromptDelegate.FilePrompt,
+        result: GeckoResult<GeckoSession.PromptDelegate.PromptResponse>
+    ) = promptHostDelegate.launchFilePicker(prompt, result)
 
     override fun requestAndroidPermissions(
         permissions: Array<String>,
         callback: GeckoSession.PermissionDelegate.Callback
-    ) {
-        val isLocationReq = permissions.any {
-            it == android.Manifest.permission.ACCESS_FINE_LOCATION || it == android.Manifest.permission.ACCESS_COARSE_LOCATION
-        }
-        val locationSatisfied = if (isLocationReq) {
-            androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED ||
-                androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
-        } else true
-
-        val nonLocationUngranted = permissions.filter {
-            it != android.Manifest.permission.ACCESS_FINE_LOCATION &&
-                it != android.Manifest.permission.ACCESS_COARSE_LOCATION &&
-                androidx.core.content.ContextCompat.checkSelfPermission(this, it) != android.content.pm.PackageManager.PERMISSION_GRANTED
-        }
-
-        if (locationSatisfied && nonLocationUngranted.isEmpty()) {
-            callback.grant()
-            return
-        }
-
-        pendingAndroidPermissions.offer(Pair(permissions, callback))
-        if (!isRequestingAndroidPermission) {
-            processNextAndroidPermissionRequest()
-        }
-    }
-
-    private fun processNextAndroidPermissionRequest() {
-        val next = pendingAndroidPermissions.peek() ?: return
-        isRequestingAndroidPermission = true
-        val (perms, _) = next
-        val hasLocation = androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED ||
-            androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
-
-        val ungranted = perms.filter { perm ->
-            if (perm == android.Manifest.permission.ACCESS_FINE_LOCATION || perm == android.Manifest.permission.ACCESS_COARSE_LOCATION) {
-                !hasLocation
-            } else {
-                androidx.core.content.ContextCompat.checkSelfPermission(this, perm) != android.content.pm.PackageManager.PERMISSION_GRANTED
-            }
-        }.distinct()
-
-        if (ungranted.isEmpty()) {
-            val polled = pendingAndroidPermissions.poll()
-            polled?.second?.grant()
-            isRequestingAndroidPermission = false
-            processNextAndroidPermissionRequest()
-        } else {
-            androidPermissionsLauncher.launch(ungranted.toTypedArray())
-        }
-    }
-
-    /**
-     * Executes the launch file picker operation.
-     */
-    override fun launchFilePicker(
-        prompt: GeckoSession.PromptDelegate.FilePrompt,
-        result: GeckoResult<GeckoSession.PromptDelegate.PromptResponse>
-    ) {
-        pendingFilePrompt = Pair(prompt, result)
-        try {
-            val intent = if (prompt.type == GeckoSession.PromptDelegate.FilePrompt.Type.FOLDER) {
-                Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-            } else {
-                Intent(Intent.ACTION_GET_CONTENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    val types = prompt.mimeTypes?.filter { it.isNotBlank() }
-                    if (!types.isNullOrEmpty()) {
-                        type = types.first()
-                        if (types.size > 1) {
-                            putExtra(Intent.EXTRA_MIME_TYPES, types.toTypedArray())
-                        }
-                    } else {
-                        type = "*/*"
-                    }
-                    if (prompt.type == GeckoSession.PromptDelegate.FilePrompt.Type.MULTIPLE) {
-                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-                    }
-                }
-            }
-            filePickerLauncher.launch(Intent.createChooser(intent, "Select File"))
-        } catch (e: Exception) {
-            pendingFilePrompt = null
-            result.complete(prompt.dismiss())
-        }
-    }
+    ) = promptHostDelegate.requestAndroidPermissions(permissions, callback)
 
     private var geckoSession: GeckoSession? = null
     private var pwaId: String = ""
@@ -764,9 +624,12 @@ fun PwaContainerScreen(
                             )
                         }
                         Spacer(modifier = Modifier.width(10.dp))
+                        val externalDisplayHost = remember(currentUrl) {
+                            com.azokle.search.common.util.UrlHelper.extractCleanHost(currentUrl, stripWww = false).ifBlank { currentUrl }
+                        }
                         Column {
                             Text(
-                                text = "External: ${Uri.parse(currentUrl).host ?: currentUrl}",
+                                text = "External: $externalDisplayHost",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White,
@@ -885,8 +748,15 @@ fun PwaContainerScreen(
                                 if (com.azokle.search.navigation.NavigationSecurity.isForbiddenWebScheme(scheme)) {
                                     return GeckoResult.fromValue(org.mozilla.geckoview.AllowOrDeny.DENY)
                                 }
-                                if (scheme == "http" || scheme == "https" || scheme == "about" || scheme == "blob" || scheme == "data" || scheme == "javascript") {
+                                if (scheme == "http" || scheme == "https" || scheme == "blob" || scheme == "data") {
                                     return GeckoResult.fromValue(org.mozilla.geckoview.AllowOrDeny.ALLOW)
+                                }
+                                if (scheme == "about") {
+                                    val normalized = uriStr.trim().lowercase()
+                                    if (normalized == "about:blank" || normalized == "about:srcdoc") {
+                                        return GeckoResult.fromValue(org.mozilla.geckoview.AllowOrDeny.ALLOW)
+                                    }
+                                    return GeckoResult.fromValue(org.mozilla.geckoview.AllowOrDeny.DENY)
                                 }
                                 if (com.azokle.search.navigation.ExternalNavigationHandler.isExternalNavigation(uriStr)) {
                                     com.azokle.search.navigation.ExternalNavigationHandler.handleNavigation(
@@ -976,45 +846,57 @@ fun PwaContainerScreen(
                              * Handles on external response events.
                              */
                             override fun onExternalResponse(session: GeckoSession, response: org.mozilla.geckoview.WebResponse) {
-                                try {
-                                    val downloadUrl = response.uri
-                                    val contentType = response.headers["Content-Type"] ?: response.headers["content-type"]
-                                    val contentDisposition = response.headers["Content-Disposition"] ?: response.headers["content-disposition"]
-                                    val filename = com.azokle.search.downloads.DownloadManager.extractFilename(
-                                        urlStr = downloadUrl,
-                                        contentDisposition = contentDisposition,
-                                        mimeType = contentType
-                                    )
-                                    val mimeType = contentType ?: "application/octet-stream"
-                                    val headerLength = (response.headers["Content-Length"] ?: response.headers["content-length"])?.toLongOrNull() ?: 0L
+                                val downloadUrl = response.uri
+                                val contentType = response.headers["Content-Type"] ?: response.headers["content-type"]
+                                val contentDisposition = response.headers["Content-Disposition"] ?: response.headers["content-disposition"]
+                                val filename = com.azokle.search.downloads.DownloadManager.extractFilename(
+                                    urlStr = downloadUrl,
+                                    contentDisposition = contentDisposition,
+                                    mimeType = contentType
+                                )
+                                val mimeType = contentType ?: "application/octet-stream"
+                                val headerLength = (response.headers["Content-Length"] ?: response.headers["content-length"])?.toLongOrNull() ?: 0L
+                                val bodyStream = response.body
+                                val pwaScopeIo = kotlinx.coroutines.CoroutineScope(
+                                    kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
+                                )
 
+                                kotlinx.coroutines.CoroutineScope(pwaScopeIo.coroutineContext).launch {
                                     var stagedFile: java.io.File? = null
                                     try {
-                                        val stagingDir = java.io.File(ctx.cacheDir, "download_staging").apply { mkdirs() }
-                                        val tempFile = java.io.File(stagingDir, "stage_${java.util.UUID.randomUUID().toString().take(8)}.tmp")
-                                        response.body?.use { inStream ->
-                                            tempFile.outputStream().use { outStream ->
-                                                inStream.copyTo(outStream)
+                                        if (bodyStream != null) {
+                                            val stagingDir = java.io.File(ctx.cacheDir, "download_staging").apply { mkdirs() }
+                                            val tempFile = java.io.File(stagingDir, "stage_${java.util.UUID.randomUUID().toString().take(8)}.tmp")
+                                            bodyStream.use { inStream ->
+                                                tempFile.outputStream().use { outStream ->
+                                                    inStream.copyTo(outStream)
+                                                }
+                                            }
+                                            if (tempFile.exists() && tempFile.length() > 0L) {
+                                                stagedFile = tempFile
+                                            } else {
+                                                tempFile.delete()
                                             }
                                         }
-                                        if (tempFile.exists() && tempFile.length() > 0L) {
-                                            stagedFile = tempFile
-                                        }
-                                    } catch (_: Throwable) {}
+                                    } catch (e: Throwable) {
+                                        android.util.Log.w("PwaActivity", "Failed staging download stream: ${e.message}")
+                                    }
 
                                     val effectiveLength = stagedFile?.length()?.takeIf { it > 0L } ?: headerLength
+                                    val isDangerous = com.azokle.search.downloads.DownloadManager.isDangerousExecutable(filename, mimeType)
 
-                                    // AZK-MED-04: Show user confirmation and dangerous executable warning in PWA context
-                                    val isDangerous = com.azokle.search.downloads.DownloadManager.isDangerousExecutable(filename)
                                     android.os.Handler(android.os.Looper.getMainLooper()).post {
                                         val act = (ctx as? android.app.Activity)
                                             ?: ((ctx as? android.content.ContextWrapper)?.baseContext as? android.app.Activity)
-                                        if (act == null || act.isFinishing || act.isDestroyed) return@post
+                                        if (act == null || act.isFinishing || act.isDestroyed) {
+                                            stagedFile?.delete()
+                                            return@post
+                                        }
                                         android.app.AlertDialog.Builder(act)
                                             .setTitle(if (isDangerous) "Warning: Executable File" else "Confirm Download")
                                             .setMessage(
                                                 (if (isDangerous) "WARNING: This file ($filename) can execute code and may harm your device.\n\n" else "") +
-                                                "Do you want to download $filename?"
+                                                    "Do you want to download $filename?"
                                             )
                                             .setPositiveButton("Download") { _, _ ->
                                                 com.azokle.search.downloads.DownloadManager.startDownload(
@@ -1032,10 +914,11 @@ fun PwaContainerScreen(
                                             .setNegativeButton("Cancel") { _, _ ->
                                                 stagedFile?.delete()
                                             }
+                                            .setOnCancelListener {
+                                                stagedFile?.delete()
+                                            }
                                             .show()
                                     }
-                                } catch (e: Exception) {
-                                    android.util.Log.e("PwaActivity", "Download routing error: ${e.message}")
                                 }
                             }
                         }
@@ -1054,8 +937,8 @@ fun PwaContainerScreen(
                             isPrivate = isTor,
                             isTor = isTor,
                             onPopupRequested = { targetUri ->
-                                val scheme = com.azokle.search.common.util.UrlHelper.extractScheme(targetUri)
-                                val dangerousSchemes = setOf("file", "content", "chrome", "resource", "javascript", "data")
+                                val scheme = com.azokle.search.common.util.UrlHelper.extractScheme(targetUri)?.lowercase()
+                                val dangerousSchemes = setOf("file", "content", "chrome", "resource", "javascript", "data", "jar")
                                 if (scheme == null || scheme !in dangerousSchemes) {
                                     onOpenInBrowser(targetUri)
                                 }

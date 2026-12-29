@@ -142,6 +142,11 @@ fun BookmarksScreen(
     var selectedIds by remember { mutableStateOf(setOf<String>()) }
     var bookmarkToEdit by remember { mutableStateOf<BookmarkItem?>(null) }
 
+    androidx.activity.compose.BackHandler(enabled = isSelectionMode) {
+        isSelectionMode = false
+        selectedIds = emptySet()
+    }
+
     val filteredBookmarks = remember(bookmarks, searchQuery) {
         if (searchQuery.isBlank()) {
             bookmarks

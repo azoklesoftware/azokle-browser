@@ -20,8 +20,17 @@
     var dummyFn = function() {};
     var dummyClass = function() {
         return {
-            addEventListener: dummyFn,
-            removeEventListener: dummyFn,
+            _listeners: {},
+            addEventListener: function(type, fn) {
+                if (type && typeof fn === 'function') {
+                    this._listeners[type] = fn;
+                }
+            },
+            removeEventListener: function(type) {
+                if (type && this._listeners) {
+                    delete this._listeners[type];
+                }
+            },
             start: dummyFn,
             stop: dummyFn,
             destroy: dummyFn,

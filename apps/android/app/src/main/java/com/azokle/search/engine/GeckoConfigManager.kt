@@ -40,7 +40,7 @@ object GeckoConfigManager {
         val configFile = File(context.filesDir, CONFIG_FILE_NAME)
         try {
             val prefs = com.azokle.search.common.util.PreferencesManager.getInstance(context)
-            val savedDoh = try {
+            val savedDoh = com.azokle.search.engine.EnterprisePolicyManager.getEnforcedDoh() ?: try {
                 prefs.getDohProvider()
             } catch (e: Exception) {
                 com.azokle.search.core.DnsOverHttpsManager.activeProviderId
@@ -265,12 +265,14 @@ object GeckoConfigManager {
                     appendLine("  privacy.trackingprotection.socialtracking.enabled: false")
                     appendLine("  privacy.trackingprotection.cryptomining.enabled: false")
                     appendLine("  privacy.trackingprotection.fingerprinting.enabled: false")
+                    appendLine("  privacy.trackingprotection.emailtracking.enabled: false")
                 }
                 else -> { // BLOCKING_MODE_STANDARD
                     appendLine("  privacy.trackingprotection.enabled: true")
                     appendLine("  privacy.trackingprotection.socialtracking.enabled: true")
                     appendLine("  privacy.trackingprotection.cryptomining.enabled: true")
                     appendLine("  privacy.trackingprotection.fingerprinting.enabled: true")
+                    appendLine("  privacy.trackingprotection.emailtracking.enabled: false")
                 }
             }
 

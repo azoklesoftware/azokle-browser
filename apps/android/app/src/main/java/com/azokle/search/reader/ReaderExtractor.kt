@@ -192,18 +192,11 @@ object ReaderExtractor {
     /**
      * Retrieves the client.
      */
-    private fun getClient(isTor: Boolean, socksPort: Int): OkHttpClient {
-        return if (isTor) {
-            OkHttpClient.Builder()
-                .proxy(java.net.Proxy(java.net.Proxy.Type.SOCKS, java.net.InetSocketAddress.createUnresolved("127.0.0.1", socksPort)))
-                .dns(com.azokle.search.tor.TorRemoteDns)
-                .connectTimeout(15, TimeUnit.SECONDS)
-                .readTimeout(15, TimeUnit.SECONDS)
-                .followRedirects(false)
-                .build()
-        } else {
-            getClearnetHttpClient()
-        }
+    private fun getClient(isTor: Boolean, @Suppress("UNUSED_PARAMETER") socksPort: Int): OkHttpClient {
+        return com.azokle.search.core.DnsOverHttpsManager.getTorAwareClient(
+            forceTor = isTor,
+            followRedirects = false
+        )
     }
 
     /**
