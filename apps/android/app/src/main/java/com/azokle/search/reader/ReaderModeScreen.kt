@@ -390,7 +390,9 @@ fun ReaderModeScreen(
                 }
 
                 // Optional Lead Image
-                val isTor = com.azokle.search.tor.TorCircuitManager.isTorActive
+                val activeTab = com.azokle.search.tabs.TabManager.activeTab
+                val isTor = com.azokle.search.tor.TorCircuitManager.isTorActive || (activeTab?.isTor == true)
+                val isIncognito = isTor || (activeTab?.isPrivate == true)
                 if (!article.leadImageUrl.isNullOrBlank() && com.azokle.search.reader.ReaderExtractor.isSafePublicUrl(article.leadImageUrl, isTor)) {
                     item {
 
@@ -405,6 +407,12 @@ fun ReaderModeScreen(
                             AsyncImage(
                                 model = ImageRequest.Builder(LocalContext.current)
                                     .data(article.leadImageUrl)
+                                    .apply {
+                                        if (isIncognito) {
+                                            diskCachePolicy(coil.request.CachePolicy.DISABLED)
+                                            memoryCachePolicy(coil.request.CachePolicy.DISABLED)
+                                        }
+                                    }
                                     .crossfade(true)
                                     .build(),
                                 contentDescription = article.title,

@@ -104,16 +104,21 @@ fun BrowserEngineSurface(
         }
     }
 
-    LaunchedEffect(isCurrentTabTor) {
-        if (isCurrentTabTor) {
+    val hasAnyTorTab = isCurrentTabTor || openTabs.any { it.isTor }
+
+    LaunchedEffect(hasAnyTorTab, isCurrentTabTor) {
+        if (isCurrentTabTor || (hasAnyTorTab && TorCircuitManager.connectionState.value is com.azokle.search.tor.TorConnectionState.Disconnected)) {
             TorCircuitManager.startTorService(context)
         }
-        TorCircuitManager.setTorMode(isCurrentTabTor)
+        TorCircuitManager.setTorMode(hasAnyTorTab)
     }
 
     DisposableEffect(Unit) {
         onDispose {
-            TorCircuitManager.setTorMode(false)
+            // Only disable Tor routing if no Tor tabs remain open across the browser
+            if (com.azokle.search.tabs.TabManager.tabs.value.none { it.isTor }) {
+                TorCircuitManager.setTorMode(false)
+            }
         }
     }
 

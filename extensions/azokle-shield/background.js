@@ -640,7 +640,9 @@
                 if (sendResponse) sendResponse({ theme: currentAppTheme });
             } else if (message.type === 'GET_COSMETIC_CSS') {
                 // Fetch tailored cosmetic CSS for the requested domain from native CosmeticEngine
-                var rawDomain = message.domain || (sender && sender.tab && sender.tab.url ? extractHostname(sender.tab.url) : '');
+                var trustedFrameHost = (sender && sender.url) ? extractHostname(sender.url) : '';
+                var trustedTabHost = (sender && sender.tab && sender.tab.url) ? extractHostname(sender.tab.url) : '';
+                var rawDomain = trustedFrameHost || trustedTabHost || message.domain || '';
                 var domain = (typeof rawDomain === 'string' && /^[a-zA-Z0-9.-]{1,253}$/.test(rawDomain)) ? rawDomain : '';
                 if (!domain) {
                     if (sendResponse) sendResponse({ css: '' });
@@ -661,7 +663,9 @@
                 }
             } else if (message.type === 'GET_SCRIPTLETS') {
                 // Fetch tailored defuser scriptlets for the requested domain from native Rust engine
-                var rawDomain = message.domain || (sender && sender.tab && sender.tab.url ? extractHostname(sender.tab.url) : '');
+                var trustedScriptletFrameHost = (sender && sender.url) ? extractHostname(sender.url) : '';
+                var trustedScriptletTabHost = (sender && sender.tab && sender.tab.url) ? extractHostname(sender.tab.url) : '';
+                var rawDomain = trustedScriptletFrameHost || trustedScriptletTabHost || message.domain || '';
                 var domain = (typeof rawDomain === 'string' && /^[a-zA-Z0-9.-]{1,253}$/.test(rawDomain)) ? rawDomain : '';
                 if (!domain) {
                     if (sendResponse) sendResponse({ scriptlet: '' });
@@ -681,10 +685,22 @@
                     if (sendResponse) sendResponse({ scriptlet: '' });
                 }
             } else if (message.type === 'PWA_MANIFEST_DISCOVERED' || message.type === 'ARTICLE_CONTENT_DISCOVERED') {
-                if (sender && sender.frameId === 0 && typeof browser !== 'undefined' && browser.runtime && browser.runtime.sendNativeMessage) {
-                    browser.runtime.sendNativeMessage('nativeApp', message).then(function(res) {
+                // Only accept top-frame messages from a real tab, and bind URL + incognito state from sender.tab
+                var trustedUrl = (sender && sender.tab && typeof sender.tab.url === 'string') ? sender.tab.url : '';
+                if (sender && sender.tab && sender.frameId === 0 && trustedUrl &&
+                    typeof browser !== 'undefined' && browser.runtime && browser.runtime.sendNativeMessage) {
+                    var verifiedMessage = Object.assign({}, message, {
+                        isIncognito: !!sender.tab.incognito
+                    });
+                    if (message.type === 'PWA_MANIFEST_DISCOVERED') {
+                        verifiedMessage.documentUrl = trustedUrl;
+                    } else {
+                        verifiedMessage.url = trustedUrl;
+                    }
+                    browser.runtime.sendNativeMessage('nativeApp', verifiedMessage).then(function(res) {
                         if (sendResponse) sendResponse(res);
                     }).catch(function() {});
+                    return true;
                 }
             }
         });
@@ -696,16 +712,36 @@
     var isTorRoutingActive = false;
     var activeSocksPort = 9050;
     var activeBlockingMode = 'standard';
+    var initialStatusSynced = false;
+    var initialStatusSyncFailed = false;
+    var resolveInitialSync = null;
+    var initialSyncPromise = new Promise(function(resolve) {
+        resolveInitialSync = resolve;
+    });
+
+    function markInitialSyncDone(failed) {
+        if (!initialStatusSynced) {
+            initialStatusSynced = true;
+            initialStatusSyncFailed = !!failed;
+            if (resolveInitialSync) {
+                resolveInitialSync();
+                resolveInitialSync = null;
+            }
+        } else if (!failed) {
+            initialStatusSyncFailed = false;
+        }
+    }
 
     function applyAppStatus(res) {
-        if (!res) return;
+        if (!res) return false;
         if (typeof res === 'string') {
             try {
                 res = JSON.parse(res);
             } catch(e) {
-                return;
+                return false;
             }
         }
+        if (typeof res !== 'object' || res.error) return false;
         if (typeof res.blockingMode === 'string') {
             activeBlockingMode = res.blockingMode;
         }
@@ -735,17 +771,42 @@
             });
             clearAllCaches();
         }
+        markInitialSyncDone(false);
+        return true;
     }
 
-    // One-shot initial fetch as fallback
-    function initialSyncStatus() {
+    // Initial sync with short retry in case GeckoView's setMessageDelegate is still attaching
+    function initialSyncStatus(attempt) {
+        var step = attempt || 0;
         if (typeof browser !== 'undefined' && browser.runtime && browser.runtime.sendNativeMessage) {
             browser.runtime.sendNativeMessage('nativeApp', { type: 'GET_APP_STATUS' })
-                .then(applyAppStatus)
-                .catch(function() {});
+                .then(function(res) {
+                    if (!applyAppStatus(res)) {
+                        if (step < 3) {
+                            setTimeout(function() { initialSyncStatus(step + 1); }, 80 * (step + 1));
+                        } else {
+                            markInitialSyncDone(true);
+                        }
+                    }
+                })
+                .catch(function() {
+                    if (step < 3) {
+                        setTimeout(function() { initialSyncStatus(step + 1); }, 80 * (step + 1));
+                    } else {
+                        markInitialSyncDone(true);
+                    }
+                });
+        } else {
+            markInitialSyncDone(true);
         }
     }
-    initialSyncStatus();
+    initialSyncStatus(0);
+    // Hard cap wait at 1200ms so clearnet browsing is never hung if native IPC is unavailable in unit harnesses
+    setTimeout(function() {
+        if (!initialStatusSynced) {
+            markInitialSyncDone(true);
+        }
+    }, 1200);
 
     var nativePort = null;
     function connectNativePort() {
@@ -774,6 +835,7 @@
                         if (typeof msg.socksPort === 'number' && msg.socksPort > 0) {
                             activeSocksPort = msg.socksPort;
                         }
+                        markInitialSyncDone(false);
                     } else if (msg.type === 'PUSH_THEME') {
                         if (typeof msg.theme === 'string') {
                             currentAppTheme = msg.theme;
@@ -828,28 +890,31 @@
         port: 1
     };
 
-    browser.proxy.onRequest.addListener(
-        function(requestInfo) {
-            var url = requestInfo.url || '';
-            var isOnion = isOnionHost(url);
+    function resolveProxyDecision(requestInfo) {
+        var url = (requestInfo && requestInfo.url) || '';
+        var isOnion = isOnionHost(url);
 
-            // 1. Hidden Services (.onion): MUST route through Tor SOCKS5 or FAIL CLOSED.
-            // Never allow an .onion request to leak via direct clearnet DNS / connection.
-            if (isOnion) {
-                if (isTorRoutingActive && activeSocksPort > 0) {
-                    return {
-                        type: 'socks',
-                        host: '127.0.0.1',
-                        port: activeSocksPort,
-                        proxyDNS: true
-                    };
-                }
-                // Tor routing inactive or daemon not ready: FAIL CLOSED
+        // 1. Hidden Services (.onion): MUST route through Tor SOCKS5 or FAIL CLOSED.
+        // Never allow an .onion request to leak via direct clearnet DNS / connection.
+        if (isOnion) {
+            if (isTorRoutingActive && activeSocksPort > 0) {
+                return {
+                    type: 'socks',
+                    host: '127.0.0.1',
+                    port: activeSocksPort,
+                    proxyDNS: true
+                };
+            }
+            // Tor routing inactive or daemon not ready: FAIL CLOSED
+            return FAIL_CLOSED_PROXY;
+        }
+
+        // 2. Incognito (Tor / Private) Session: if Tor status sync failed, fail closed rather than risking a Tor leak.
+        if (requestInfo && requestInfo.incognito === true) {
+            if (initialStatusSyncFailed && !isTorRoutingActive) {
                 return FAIL_CLOSED_PROXY;
             }
-
-            // 2. Tor Private Browsing Session: route all traffic through SOCKS5 with remote DNS
-            if (isTorRoutingActive && requestInfo.incognito === true) {
+            if (isTorRoutingActive) {
                 if (activeSocksPort > 0) {
                     return {
                         type: 'socks',
@@ -861,9 +926,21 @@
                 // Tor is active for this session but SOCKS port is invalid: FAIL CLOSED
                 return FAIL_CLOSED_PROXY;
             }
+        }
 
-            // 3. Clearnet standard tabs when Tor is not active: direct
-            return { type: 'direct' };
+        // 3. Clearnet standard tabs (and non-Tor Private tabs once Tor=false is confirmed): direct
+        return { type: 'direct' };
+    }
+
+    browser.proxy.onRequest.addListener(
+        function(requestInfo) {
+            if (initialStatusSynced) {
+                return resolveProxyDecision(requestInfo);
+            }
+            // Await initial native status before deciding routing so startup tabs cannot leak clearnet
+            return initialSyncPromise.then(function() {
+                return resolveProxyDecision(requestInfo);
+            });
         },
         { urls: ['<all_urls>'] }
     );

@@ -43,15 +43,6 @@ data class TabPwaState(
 object PwaManager {
     private const val TAG = "PwaManager"
 
-    private val httpClient by lazy {
-        OkHttpClient.Builder()
-            .dns(com.azokle.search.downloads.DownloadManager.ClearnetSafeDns)
-            .connectTimeout(8, TimeUnit.SECONDS)
-            .readTimeout(8, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .build()
-    }
-
     private val scope = CoroutineScope(Dispatchers.IO)
     private val tabStateMap = ConcurrentHashMap<String, TabPwaState>()
 
@@ -157,7 +148,11 @@ object PwaManager {
                             .url(manifestUrl)
                             .header("User-Agent", "Mozilla/5.0 (Android; Mobile) AzokleSearch/1.0")
                             .build()
-                        val res = httpClient.newCall(req).execute()
+                        val client = com.azokle.search.core.DnsOverHttpsManager.getTorAwareClient(
+                            forceTor = false,
+                            followRedirects = true
+                        )
+                        val res = client.newCall(req).execute()
                         if (res.isSuccessful) {
                             val bodyStr = res.body.string()
                             if (!bodyStr.isNullOrBlank()) {

@@ -116,20 +116,34 @@ object UpiHandler {
             return true
         }
 
-        // If multiple apps installed, use Android system chooser with clear title
-        val targetIntent = if (handlers.size > 1) {
-            Intent.createChooser(intent, "Pay using UPI").apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK
-            }
-        } else {
-            intent
+        // Sanitize the underlying UPI VIEW intent first so self-targeting, selectors, extras, and grant flags are stripped.
+        val sanitizedViewIntent = NavigationSecurity.sanitizeIntent(intent, context)
+        if (sanitizedViewIntent.data == null) {
+            return false
         }
 
-        return ExternalAppLauncher.launch(
-            context = context,
-            intent = targetIntent,
-            session = session,
-            showToastOnError = true
-        ) == ExternalAppLauncher.LaunchResult.SUCCESS
+        // If multiple UPI apps are installed, wrap the sanitized VIEW intent in ACTION_CHOOSER without passing
+        // ACTION_CHOOSER through sanitizeIntent (which strips EXTRA_INTENT from untrusted external chooser intents).
+        return if (handlers.size > 1) {
+            try {
+                val chooserIntent = Intent.createChooser(sanitizedViewIntent, "Pay using UPI").apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+                context.startActivity(chooserIntent)
+                true
+            } catch (_: Exception) {
+                Handler(Looper.getMainLooper()).post {
+                    Toast.makeText(context, "Unable to open UPI payment chooser", Toast.LENGTH_SHORT).show()
+                }
+                false
+            }
+        } else {
+            ExternalAppLauncher.launch(
+                context = context,
+                intent = sanitizedViewIntent,
+                session = session,
+                showToastOnError = true
+            ) == ExternalAppLauncher.LaunchResult.SUCCESS
+        }
     }
 }

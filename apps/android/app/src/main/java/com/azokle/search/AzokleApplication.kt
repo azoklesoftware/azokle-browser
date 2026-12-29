@@ -42,14 +42,18 @@ class AzokleApplication : Application(), ImageLoaderFactory {
      * Executes the new image loader operation.
      */
     override fun newImageLoader(): ImageLoader {
-        val safeOkHttpClient = OkHttpClient.Builder()
-            .dns(com.azokle.search.downloads.DownloadManager.ClearnetSafeDns)
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(10, TimeUnit.SECONDS)
-            .build()
+        val dynamicCallFactory = okhttp3.Call.Factory { request ->
+            val requestUrl = request.url.toString()
+            val isTorOrOnion = com.azokle.search.tor.TorCircuitManager.isTorActive ||
+                com.azokle.search.downloads.DownloadManager.isOnionUrl(requestUrl)
+            com.azokle.search.core.DnsOverHttpsManager.getTorAwareClient(
+                forceTor = isTorOrOnion,
+                followRedirects = true
+            ).newCall(request)
+        }
 
         return ImageLoader.Builder(this)
-            .okHttpClient(safeOkHttpClient)
+            .callFactory(dynamicCallFactory)
             .memoryCache {
                 MemoryCache.Builder(this)
                     .maxSizePercent(0.20) // Use at most 20% of app RAM for bitmap caching
@@ -94,6 +98,14 @@ class AzokleApplication : Application(), ImageLoaderFactory {
         // Initialize Native Rust Azokle Core & Privacy Shield Engine
         com.azokle.search.core.AzokleCore.initialize(this)
         com.azokle.search.adblock.AdBlockStats.init(this)
+
+        // Clean up any orphaned staged downloads left behind from abrupt crashes
+        try {
+            val stagingDir = java.io.File(cacheDir, "download_staging")
+            if (stagingDir.exists() && stagingDir.isDirectory) {
+                stagingDir.listFiles()?.forEach { it.delete() }
+            }
+        } catch (_: Exception) {}
 
         // Initialize History, Download, Tab & Password Vault systems
         com.azokle.search.history.HistoryManager.init(this)

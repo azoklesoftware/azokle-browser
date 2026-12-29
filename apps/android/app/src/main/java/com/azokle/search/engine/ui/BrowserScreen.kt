@@ -343,19 +343,35 @@ fun BrowserScreen(
             return
         }
 
-        val finalLoadUrl = if (cleanTargetUrl.startsWith("azokle://", ignoreCase = true)) {
+        if (cleanTargetUrl.startsWith("azokle://", ignoreCase = true)) {
             val page = cleanTargetUrl.substringAfter("azokle://").trimEnd('/').lowercase()
+            targetLoadingUrl = ""
+            isPageTransitioning = false
             when (page) {
-                "shield", "shields" -> "resource://android/assets/webui/pages/shield/index.html"
-                "settings" -> "resource://android/assets/webui/pages/settings/index.html"
-                "tor" -> "resource://android/assets/webui/pages/tor/index.html"
-                "history" -> "resource://android/assets/webui/pages/history/index.html"
-                "bookmarks" -> "resource://android/assets/webui/pages/bookmarks/index.html"
-                else -> cleanTargetUrl
+                "shield", "shields" -> {
+                    showShieldSheet = true
+                    return
+                }
+                "settings" -> {
+                    showSettingsSheet = true
+                    return
+                }
+                "tor" -> {
+                    showTorCircuitSheet = true
+                    return
+                }
+                "history" -> {
+                    showHistoryScreen = true
+                    return
+                }
+                "bookmarks" -> {
+                    showBookmarksScreen = true
+                    return
+                }
             }
-        } else {
-            cleanTargetUrl
         }
+
+        val finalLoadUrl = cleanTargetUrl
 
         targetLoadingUrl = cleanTargetUrl
         isPageTransitioning = true
@@ -1661,9 +1677,17 @@ fun BrowserScreen(
                 showTabGridSheet = true
             },
             onOpenUrlFromSettings = { url ->
-                val newId = TabManager.openTab(url, "Azokle")
-                TabManager.selectTab(newId)
-                navigateToUrl(url, "Azokle")
+                if (url.startsWith("azokle://", ignoreCase = true)) {
+                    navigateToUrl(url, "Azokle")
+                } else {
+                    val upgraded = HttpsUpgrader.upgrade(url)
+                    val clean = AdClickManager.cleanTrackingParameters(upgraded)
+                    val newId = TabManager.openTab(clean, "Azokle")
+                    TabManager.selectTab(newId)
+                    currentUrl = clean
+                    currentTitle = "Azokle"
+                    currentError = null
+                }
             },
             isSearchEngineSheetOpen = homeUiState?.isSearchEngineSheetOpen == true,
             onDismissSearchEngineSheet = { viewModel?.setSearchEngineSheetOpen(false) },
@@ -1715,12 +1739,17 @@ fun BrowserScreen(
                 ToastManager.show("Tab opened in background")
             },
             onOpenInPrivateTab = { url, title ->
-                val newId = TabManager.openTab(url, title, isPrivate = true)
+                val newId = TabManager.openTab(
+                    url = url,
+                    title = title,
+                    isPrivate = true,
+                    isTor = isCurrentTabTor
+                )
                 TabManager.selectTab(newId)
                 currentUrl = url
                 currentTitle = title
                 currentError = null
-                ToastManager.show("Opened in private tab")
+                ToastManager.show(if (isCurrentTabTor) "Opened in Tor tab" else "Opened in private tab")
             },
             onDismissLinkContext = { activeLinkContextTarget = null },
             activeTextSelection = activeTextSelection,
@@ -1739,7 +1768,6 @@ fun BrowserScreen(
                 currentUrl = searchUrl
                 currentTitle = "Search"
                 currentError = null
-                geckoSession?.loadUri(searchUrl)
                 ToastManager.show("Searching web")
             },
             onShareRequested = { selectedText ->
@@ -1914,6 +1942,19 @@ fun BrowserScreen(
                 showQrScanner = false
                 val trimmed = rawData.trim()
                 if (trimmed.isNotBlank()) {
+                    if (com.azokle.search.navigation.ExternalNavigationHandler.isExternalNavigation(trimmed)) {
+                        val handled = com.azokle.search.navigation.ExternalNavigationHandler.handleNavigation(
+                            context = context,
+                            uriStr = trimmed,
+                            session = geckoSession,
+                            hasUserGesture = true,
+                            isPrivate = isCurrentTabPrivate,
+                            isTor = isCurrentTabTor
+                        )
+                        if (handled) {
+                            return@BrowserModalOverlaysHost
+                        }
+                    }
                     val searchEngineConfig = SEARCH_ENGINE_PROVIDERS.find { it.id == viewModel?.uiState?.value?.selectedSearchEngine }
                         ?: SEARCH_ENGINE_PROVIDERS[0]
                     val targetUrl = UrlHelper.resolveSearchOrUrl(

@@ -597,6 +597,17 @@ object DownloadManager {
             if (file.exists()) {
                 file.delete()
             }
+            if (!item.isPrivate && !item.isTor && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                try {
+                    val selection = "${android.provider.MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${android.provider.MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
+                    val selectionArgs = arrayOf(file.name, "${Environment.DIRECTORY_DOWNLOADS}/Azokle%")
+                    context.contentResolver.delete(
+                        android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                        selection,
+                        selectionArgs
+                    )
+                } catch (_: Exception) {}
+            }
         }
         com.azokle.search.history.AzokleHistoryDatabase.getInstance(context).deleteDownload(id)
         _downloads.update { list -> list.filterNot { it.id == id } }

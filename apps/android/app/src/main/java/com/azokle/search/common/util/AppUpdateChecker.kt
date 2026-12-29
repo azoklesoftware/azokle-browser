@@ -80,88 +80,101 @@ object AppUpdateChecker {
         return false
     }
 
+    private fun isTrustedGitHubReleaseUrl(rawUrl: String): Boolean {
+        return try {
+            val uri = java.net.URI(rawUrl.trim())
+            val scheme = uri.scheme?.lowercase()
+            val host = uri.host?.lowercase()?.trimEnd('.')
+            scheme == "https" && (
+                host == "github.com" ||
+                host == "objects.githubusercontent.com" ||
+                host == "release-assets.githubusercontent.com"
+            )
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     /**
      * Validates check for updates according to security policies.
      */
     suspend fun checkForUpdates(context: Context): Result<UpdateInfo> = withContext(Dispatchers.IO) {
-        var connection: HttpURLConnection? = null
         try {
-            val url = URL(RELEASES_API)
-            val rawConnection = if (TorCircuitManager.isTorActive) {
-                val proxy = Proxy(Proxy.Type.SOCKS, InetSocketAddress.createUnresolved("127.0.0.1", TorCircuitManager.socksPort))
-                url.openConnection(proxy)
-            } else {
-                url.openConnection()
-            }
-            connection = (rawConnection as HttpURLConnection).apply {
-                connectTimeout = if (TorCircuitManager.isTorActive) 15000 else 8000
-                readTimeout = if (TorCircuitManager.isTorActive) 15000 else 8000
-                requestMethod = "GET"
-                setRequestProperty("Accept", "application/vnd.github.v3+json")
-                setRequestProperty("User-Agent", "AzokleBrowser/${BuildConfig.VERSION_NAME}")
-            }
+            val client = com.azokle.search.core.DnsOverHttpsManager.getTorAwareClient(
+                forceTor = TorCircuitManager.isTorActive,
+                followRedirects = true
+            )
+            val request = okhttp3.Request.Builder()
+                .url(RELEASES_API)
+                .header("Accept", "application/vnd.github.v3+json")
+                .header("User-Agent", "AzokleBrowser/${BuildConfig.VERSION_NAME}")
+                .build()
 
-            val responseCode = connection.responseCode
-            if (responseCode == HttpURLConnection.HTTP_OK) {
-                val response = connection.inputStream.bufferedReader().use { it.readText() }
-                val json = JSONObject(response)
-                val tagName = json.optString("tag_name", "").trim()
-                val cleanRemote = cleanVersionString(tagName)
-                val notes = json.optString("body", "")
-                val htmlUrl = json.optString("html_url", "https://github.com/azoklesoftware/azokle-browser/releases")
+            client.newCall(request).execute().use { res ->
+                val responseCode = res.code
+                if (res.isSuccessful) {
+                    val response = res.body.string()
+                    val json = JSONObject(response)
+                    val tagName = json.optString("tag_name", "").trim()
+                    val cleanRemote = cleanVersionString(tagName)
+                    val notes = json.optString("body", "")
+                    val rawHtmlUrl = json.optString("html_url", "https://github.com/azoklesoftware/azokle-browser/releases")
+                    val htmlUrl = if (isTrustedGitHubReleaseUrl(rawHtmlUrl)) {
+                        rawHtmlUrl
+                    } else {
+                        "https://github.com/azoklesoftware/azokle-browser/releases"
+                    }
 
-                // Extract direct APK asset if present (prefer arm64-v8a or universal)
-                var apkUrl: String? = null
-                val assets = json.optJSONArray("assets")
-                if (assets != null) {
-                    var universalUrl: String? = null
-                    var arm64Url: String? = null
-                    for (i in 0 until assets.length()) {
-                        val asset = assets.optJSONObject(i) ?: continue
-                        val name = asset.optString("name", "").lowercase()
-                        val download = asset.optString("browser_download_url", "")
-                        if (name.endsWith(".apk")) {
-                            if (name.contains("arm64-v8a")) {
-                                arm64Url = download
-                            } else if (name.contains("universal")) {
-                                universalUrl = download
-                            } else if (apkUrl == null) {
-                                apkUrl = download
+                    // Extract direct APK asset if present (prefer arm64-v8a or universal)
+                    var apkUrl: String? = null
+                    val assets = json.optJSONArray("assets")
+                    if (assets != null) {
+                        var universalUrl: String? = null
+                        var arm64Url: String? = null
+                        for (i in 0 until assets.length()) {
+                            val asset = assets.optJSONObject(i) ?: continue
+                            val name = asset.optString("name", "").lowercase()
+                            val download = asset.optString("browser_download_url", "")
+                            if (name.endsWith(".apk") && isTrustedGitHubReleaseUrl(download)) {
+                                if (name.contains("arm64-v8a")) {
+                                    arm64Url = download
+                                } else if (name.contains("universal")) {
+                                    universalUrl = download
+                                } else if (apkUrl == null) {
+                                    apkUrl = download
+                                }
                             }
                         }
+                        apkUrl = arm64Url ?: universalUrl ?: apkUrl
                     }
-                    apkUrl = arm64Url ?: universalUrl ?: apkUrl
+
+                    val currentVersion = cleanVersionString(BuildConfig.VERSION_NAME)
+                    val isNewer = isVersionGreater(cleanRemote, currentVersion)
+
+                    Result.success(
+                        UpdateInfo(
+                            hasUpdate = isNewer,
+                            latestVersion = cleanRemote.ifBlank { BuildConfig.VERSION_NAME },
+                            releaseNotes = notes,
+                            downloadUrl = htmlUrl,
+                            apkDownloadUrl = apkUrl
+                        )
+                    )
+                } else if (responseCode == HttpURLConnection.HTTP_NOT_FOUND) {
+                    Result.success(
+                        UpdateInfo(
+                            hasUpdate = false,
+                            latestVersion = BuildConfig.VERSION_NAME
+                        )
+                    )
+                } else if (responseCode == 403) {
+                    Result.failure(IOException("GitHub update rate limit reached. Please try again later."))
+                } else {
+                    Result.failure(IOException("Server returned status HTTP $responseCode"))
                 }
-
-                val currentVersion = cleanVersionString(BuildConfig.VERSION_NAME)
-                val isNewer = isVersionGreater(cleanRemote, currentVersion)
-
-                Result.success(
-                    UpdateInfo(
-                        hasUpdate = isNewer,
-                        latestVersion = cleanRemote.ifBlank { BuildConfig.VERSION_NAME },
-                        releaseNotes = notes,
-                        downloadUrl = htmlUrl,
-                        apkDownloadUrl = apkUrl
-                    )
-                )
-            } else if (responseCode == HttpURLConnection.HTTP_NOT_FOUND) {
-                // No releases found
-                Result.success(
-                    UpdateInfo(
-                        hasUpdate = false,
-                        latestVersion = BuildConfig.VERSION_NAME
-                    )
-                )
-            } else if (responseCode == 403) {
-                Result.failure(IOException("GitHub update rate limit reached. Please try again later."))
-            } else {
-                Result.failure(IOException("Server returned status HTTP $responseCode"))
             }
         } catch (e: Exception) {
             Result.failure(e)
-        } finally {
-            connection?.disconnect()
         }
     }
 }

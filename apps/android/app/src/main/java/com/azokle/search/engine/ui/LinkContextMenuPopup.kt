@@ -438,6 +438,11 @@ fun LinkContextMenuPopup(
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onDismiss()
+                                val scheme = com.azokle.search.common.util.UrlHelper.extractScheme(target.url)?.lowercase()
+                                if (scheme !in setOf("http", "https", "blob", "data")) {
+                                    ToastManager.showError("Unsupported download scheme")
+                                    return@MinimalActionRow
+                                }
                                 val filename = DownloadManager.extractFilename(target.url)
                                 DownloadManager.startDownload(
                                     context = context,
@@ -499,6 +504,11 @@ fun LinkContextMenuPopup(
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onDismiss()
+                                val scheme = com.azokle.search.common.util.UrlHelper.extractScheme(effectiveMediaUrl)?.lowercase()
+                                if (scheme !in setOf("http", "https", "blob", "data")) {
+                                    ToastManager.showError("Unsupported media download scheme")
+                                    return@MinimalActionRow
+                                }
                                 val filename = DownloadManager.extractFilename(effectiveMediaUrl, mimeType = inferredMimeType)
                                 DownloadManager.startDownload(
                                     context = context,

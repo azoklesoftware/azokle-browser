@@ -229,7 +229,9 @@ object UrlHelper {
         basePath: String
     ): String {
         val encodedQuery = try { java.net.URLEncoder.encode(query, "UTF-8") } catch (e: Exception) { query }
-        return if (searchEngineQueryUrl.contains("azokle.com")) {
+        val engineHost = try { java.net.URI(searchEngineQueryUrl).host?.lowercase()?.trimEnd('.') } catch (_: Exception) { null }
+        val isAzokleEngine = engineHost == "azokle.com" || (engineHost != null && engineHost.endsWith(".azokle.com"))
+        return if (isAzokleEngine) {
             val encodedSafe = try { java.net.URLEncoder.encode(safeSearch, "UTF-8") } catch (e: Exception) { safeSearch }
             "https://search.azokle.com$basePath?q=$encodedQuery&safesearch=$encodedSafe"
         } else {
@@ -240,8 +242,7 @@ object UrlHelper {
     /**
      * Unwraps tracking and redirect shims (Instagram, Facebook, Google) to recover the destination URL.
      * Recursively un-nests chained shims up to a maximum depth of 3.
-     * Implemented using pure Kotlin and standard Java URLDecoder to operate reliably in both
-     * Android runtime and host JVM unit tests without android.net.Uri mocking.
+     * Uses exact host and path matching to avoid false positives from spoofed query/path segments.
      */
     fun unwrapLinkShim(rawUrl: String, depth: Int = 0): String {
         if (depth > 3) return rawUrl
@@ -249,17 +250,23 @@ object UrlHelper {
         if (trimmed.isBlank() || trimmed.startsWith("about:", ignoreCase = true)) return trimmed
 
         return try {
+            val parsed = try { java.net.URI(trimmed) } catch (_: Exception) { return trimmed }
+            val scheme = parsed.scheme?.lowercase() ?: return trimmed
+            if (scheme != "http" && scheme != "https") return trimmed
+
+            val host = parsed.host?.lowercase()?.trimEnd('.') ?: return trimmed
+            val path = parsed.path?.lowercase() ?: ""
             val questionIdx = trimmed.indexOf('?')
             if (questionIdx == -1) return trimmed
-
-            val base = trimmed.substring(0, questionIdx).lowercase()
             val queryString = trimmed.substring(questionIdx + 1)
 
-            val isInstagramShim = base.contains("l.instagram.com") || base.contains("instagram.com/linkshim") ||
-                    base.contains("instagram.com")
-            val isFacebookShim = base.contains("facebook.com/l.php") || base.contains("l.facebook.com") ||
-                    base.contains("lm.facebook.com") || base.contains("m.facebook.com")
-            val isGoogleShim = base.contains("google.com/url") || base.contains("www.google.com/url")
+            val isInstagramShim = host == "l.instagram.com" ||
+                ((host == "instagram.com" || host == "www.instagram.com") && path.startsWith("/linkshim"))
+            val isFacebookShim = host == "l.facebook.com" || host == "lm.facebook.com" ||
+                ((host == "facebook.com" || host == "www.facebook.com" || host == "m.facebook.com") &&
+                    (path == "/l.php" || path.startsWith("/l.php/")))
+            val isGoogleShim = (host == "google.com" || host == "www.google.com") &&
+                (path == "/url" || path.startsWith("/url/"))
 
             val target = when {
                 (isInstagramShim || isFacebookShim) -> extractQueryParam(queryString, "u")

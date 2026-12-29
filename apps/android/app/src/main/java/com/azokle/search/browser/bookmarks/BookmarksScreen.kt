@@ -873,7 +873,7 @@ private fun QuickLinkTile(
     onClick: () -> Unit,
     colors: com.azokle.search.common.theme.AzokleThemeColors
 ) {
-    val isTor = remember(item.url) { item.url.contains(".onion") }
+    val isTor = remember(item.url) { com.azokle.search.downloads.DownloadManager.isOnionUrl(item.url) }
 
     Box(
         modifier = Modifier
@@ -961,7 +961,7 @@ private fun BookmarkItemRow(
         }
     }
 
-    val isTor = remember(bookmark.url) { bookmark.url.contains(".onion") }
+    val isTor = remember(bookmark.url) { com.azokle.search.downloads.DownloadManager.isOnionUrl(bookmark.url) }
 
     Row(
         modifier = Modifier

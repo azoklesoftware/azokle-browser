@@ -233,21 +233,13 @@ fun BrowserShareSheet(
                         .border(0.8.dp, colors.borderSubtle, AzokleRadius.sm),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (cleanHost.isNotBlank()) {
-                        AsyncImage(
-                            model = "https://www.google.com/s2/favicons?domain=$cleanHost&sz=128",
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            contentScale = ContentScale.Fit
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Default.Language,
-                            contentDescription = null,
-                            tint = colors.textMuted,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
+                    com.azokle.search.common.components.FaviconImage(
+                        url = payload.url,
+                        faviconUrl = null,
+                        isTor = com.azokle.search.tor.TorCircuitManager.isTorActive ||
+                            com.azokle.search.downloads.DownloadManager.isOnionUrl(payload.url),
+                        size = 18.dp
+                    )
                 }
 
                 Spacer(modifier = Modifier.width(10.dp))

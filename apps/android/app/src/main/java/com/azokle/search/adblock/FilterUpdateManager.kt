@@ -56,13 +56,11 @@ object FilterUpdateManager {
     private val _lastUpdateTimestamp = MutableStateFlow(0L)
     val lastUpdateTimestamp: StateFlow<Long> = _lastUpdateTimestamp.asStateFlow()
 
-    private val httpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .dns(com.azokle.search.core.DnsOverHttpsManager.sharedDns)
-            .retryOnConnectionFailure(true)
-            .build()
+    private fun getHttpClient(): OkHttpClient {
+        return com.azokle.search.core.DnsOverHttpsManager.getTorAwareClient(
+            forceTor = com.azokle.search.tor.TorCircuitManager.isTorActive,
+            followRedirects = true
+        )
     }
 
     /**

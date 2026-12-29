@@ -187,9 +187,10 @@ class AzoklePermissionDelegate(
             return
         }
 
-        val activity = unwrapActivity(context) as? com.azokle.search.MainActivity
-        if (activity != null && !activity.isFinishing && !activity.isDestroyed) {
-            activity.requestAndroidPermissions(permissions.filterNotNull().toTypedArray(), callback)
+        val rawActivity = unwrapActivity(context)
+        val permissionHost = rawActivity as? com.azokle.search.engine.AndroidPermissionHost
+        if (permissionHost != null && !rawActivity.isFinishing && !rawActivity.isDestroyed) {
+            permissionHost.requestAndroidPermissions(permissions.filterNotNull().toTypedArray(), callback)
         } else {
             val isLocationReq = permissions.any {
                 it == android.Manifest.permission.ACCESS_FINE_LOCATION || it == android.Manifest.permission.ACCESS_COARSE_LOCATION

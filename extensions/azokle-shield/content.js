@@ -99,15 +99,15 @@
         } catch(e) {}
     }
 
-    // Procedural DOM Filter Engine (Throttled & Non-Blocking)
+    // Procedural DOM Filter Engine (Throttled & Strictly Scoped to Explicit Ad Containers)
     function applyProceduralFilters() {
         if (!document || !document.body) return;
         try {
-            var adBadges = document.querySelectorAll('[aria-label*="sponsored" i], [aria-label*="advertisement" i], [data-ad-slot], [data-ad-client]');
+            var adBadges = document.querySelectorAll('[data-ad-slot], [data-ad-client], ins.adsbygoogle, [aria-label="Advertisement"], [aria-label="Sponsored Ad"]');
             for (var i = 0; i < adBadges.length; i++) {
                 var el = adBadges[i];
                 if (el && el.style.display !== 'none') {
-                    var container = el.closest('div, section, article, aside') || el;
+                    var container = el.closest('[data-ad-slot], [data-ad-client], .ad-container, .advertisement') || el;
                     container.style.setProperty('display', 'none', 'important');
                 }
             }
@@ -117,11 +117,10 @@
     var proceduralTimer = null;
     function scheduleProceduralPass() {
         if (proceduralTimer) return;
-        var runner = window.requestIdleCallback || window.requestAnimationFrame || function(cb) { setTimeout(cb, 120); };
-        proceduralTimer = runner(function() {
+        proceduralTimer = setTimeout(function() {
             proceduralTimer = null;
             applyProceduralFilters();
-        });
+        }, 500);
     }
 
     if (document.body) {

@@ -77,11 +77,15 @@ fun FaviconImage(
         return
     }
 
-    // Check if the tab is an internal Azokle tab, home tab, or new blank tab
+    // Check if the tab is an internal Azokle tab, home tab, or new blank tab using exact host matching
     val isAzokleOrBlank = remember(url) {
         val u = url.trim().lowercase()
-        u.isEmpty() || u == "about:blank" || u == "about:home" ||
-        u.startsWith("azokle://") || u.contains("search.azokle.com") || u.contains("azokle.com")
+        if (u.isEmpty() || u == "about:blank" || u == "about:home" || u.startsWith("azokle://")) {
+            true
+        } else {
+            val host = try { Uri.parse(u).host?.lowercase()?.trimEnd('.') } catch (_: Exception) { null }
+            host == "azokle.com" || (host != null && host.endsWith(".azokle.com"))
+        }
     }
 
     if (isAzokleOrBlank) {

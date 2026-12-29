@@ -215,4 +215,28 @@ class SecurityRegressionUnitTest {
         assertTrue("file_paths.xml must declare private_downloads path", xmlContent.contains("downloads_private/"))
         assertTrue("file_paths.xml must declare app_staging as cache-path", xmlContent.contains("<cache-path name=\"app_staging\" path=\"download_staging/\" />"))
     }
+
+    @Test
+    fun `test shield extension scripts harden proxy sync and avoid anti-patterns`() {
+        val extDir = java.io.File("../../extensions/azokle-shield")
+        if (!extDir.exists()) return
+
+        val bg = java.io.File(extDir, "background.js").readText()
+        assertTrue("background.js must await initialSyncPromise in proxy listener", bg.contains("initialSyncPromise"))
+        assertTrue("background.js must bind forwarded URLs to sender.tab.url", bg.contains("sender.tab.url"))
+
+        val fp = java.io.File(extDir, "scriptlets/fingerprint_shield.js").readText()
+        assertFalse("fingerprint_shield.js must not spoof deviceMemory", fp.contains("deviceMemory"))
+        assertFalse("fingerprint_shield.js must not polyfill webkitStorageInfo", fp.contains("webkitStorageInfo"))
+
+        val defuser = java.io.File(extDir, "scriptlets/defuser.js").readText()
+        assertFalse("defuser.js must not scrape DOM CSP nonces", defuser.contains("script[nonce]"))
+        assertFalse("defuser.js must not accelerate playbackRate to 16.0", defuser.contains("playbackRate = 16.0"))
+    }
+
+    @Test
+    fun `test password vault clearAllLogins clears in-memory state even without context`() {
+        com.azokle.search.vault.PasswordVaultManager.clearAllLogins(null)
+        assertTrue(com.azokle.search.vault.PasswordVaultManager.loginsFlow.value.isEmpty())
+    }
 }

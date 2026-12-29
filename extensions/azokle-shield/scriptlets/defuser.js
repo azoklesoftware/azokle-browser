@@ -33,13 +33,7 @@
         var code = '(' + fn.toString() + ')();';
         var script = document.createElement('script');
         script.textContent = code;
-
-        // Copy CSP nonce from existing page script if present
-        var nonceHolder = document.querySelector('script[nonce]');
-        if (nonceHolder) {
-            var n = nonceHolder.nonce || nonceHolder.getAttribute('nonce');
-            if (n) script.setAttribute('nonce', n);
-        }
+        // AZK-SEC-09: Never scrape host DOM CSP nonces onto injected scripts.
 
         var target = document.head || document.documentElement;
         if (target) {
@@ -613,7 +607,7 @@
         }
     } catch(e) {}
 
-    // Universal HTML5 Video Player Ad Defuser (Strictly for NON-YouTube streaming websites)
+    // Universal HTML5 Video Player Ad Defuser (Strictly for NON-YouTube explicit IMA / VJS ad containers)
     try {
         var host = location.hostname;
         var isYouTube = host === 'youtube.com' ||
@@ -622,21 +616,16 @@
                         host.endsWith('.youtube-nocookie.com');
 
         if (!isYouTube) {
+            var genericAdTimer = null;
             var skipGenericVideoAds = function() {
                 var adContainers = document.querySelectorAll(
-                    '.videoAdUi, .ima-ad-container, [class*="preroll-ad"], [class*="video-ad-overlay"], ' +
-                    '.vjs-ad-playing'
+                    '.videoAdUi, .ima-ad-container, .vjs-ad-playing'
                 );
                 if (adContainers.length > 0) {
                     for (var i = 0; i < adContainers.length; i++) {
                         var container = adContainers[i];
-                        var video = container.querySelector('video') || (container.parentElement ? container.parentElement.querySelector('video') : null);
-                        if (video) {
-                            video.muted = true;
-                            video.playbackRate = 16.0;
-                        }
                         var skip = container.querySelector(
-                            'button[class*="skip"], [class*="skipButton"], [id*="skip"], button[aria-label*="Skip"], button[aria-label*="skip"]'
+                            '.videoAdUiSkipButton, .ima-skip-button, button[class*="skip" i][class*="ad" i]'
                         );
                         if (skip && typeof skip.click === 'function') {
                             try { skip.click(); } catch(e) {}
@@ -646,9 +635,13 @@
             };
 
             var genericAdObserver = new MutationObserver(function() {
-                skipGenericVideoAds();
+                if (genericAdTimer) return;
+                genericAdTimer = setTimeout(function() {
+                    genericAdTimer = null;
+                    skipGenericVideoAds();
+                }, 400);
             });
-            var targetRoot = document.documentElement || document.body;
+            var targetRoot = document.body || document.documentElement;
             if (targetRoot) {
                 genericAdObserver.observe(targetRoot, { childList: true, subtree: true });
             }

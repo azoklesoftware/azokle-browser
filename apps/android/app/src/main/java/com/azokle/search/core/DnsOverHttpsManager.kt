@@ -151,6 +151,77 @@ object DnsOverHttpsManager {
         }
     }
 
+    /**
+     * DoH-backed DNS resolver with strict SSRF and .onion isolation enforcement for clearnet OkHttp clients.
+     */
+    val safeClearnetDns: Dns = object : Dns {
+        override fun lookup(hostname: String): List<InetAddress> {
+            val cleanHost = hostname.trim().lowercase().trimEnd('.')
+            if (cleanHost == "localhost" || cleanHost.endsWith(".localhost") ||
+                cleanHost.endsWith(".local") || cleanHost.endsWith(".internal")) {
+                throw java.io.IOException("SSRF Blocked: Internal/loopback domain '$hostname' is prohibited")
+            }
+            if (cleanHost == "onion" || cleanHost.endsWith(".onion")) {
+                throw java.io.IOException("Tor Isolation: .onion domain '$hostname' cannot be resolved via clearnet DNS")
+            }
+            val addresses = sharedDns.lookup(hostname)
+            for (addr in addresses) {
+                if (com.azokle.search.downloads.DownloadManager.isPrivateOrLoopbackAddress(addr)) {
+                    throw java.io.IOException("SSRF Blocked: Host '$hostname' resolved to private/loopback IP '${addr.hostAddress}'")
+                }
+            }
+            return addresses
+        }
+    }
+
+    private val clientCache = java.util.concurrent.ConcurrentHashMap<String, OkHttpClient>()
+
+    /**
+     * Returns an OkHttpClient configured for the current anonymity boundary:
+     * - Tor / .onion: routes over local SOCKS5 with remote DNS resolution (or fails closed if Tor is inactive).
+     * - Clearnet: enforces DoH-backed safeClearnetDns with private/loopback/metadata SSRF blocking.
+     */
+    fun getTorAwareClient(
+        forceTor: Boolean = TorCircuitManager.isTorActive,
+        followRedirects: Boolean = true
+    ): OkHttpClient {
+        val useTor = forceTor || TorCircuitManager.isTorActive
+        if (useTor) {
+            if (!TorCircuitManager.isTorActive) {
+                return clientCache.getOrPut("fail_closed_$followRedirects") {
+                    OkHttpClient.Builder()
+                        .dns(Dns { host -> throw java.io.IOException("Tor Isolation: '$host' blocked because Tor is inactive") })
+                        .followRedirects(false)
+                        .build()
+                }
+            }
+            val port = TorCircuitManager.socksPort.coerceAtLeast(1)
+            val key = "tor_${port}_$followRedirects"
+            return clientCache.getOrPut(key) {
+                val proxy = java.net.Proxy(
+                    java.net.Proxy.Type.SOCKS,
+                    java.net.InetSocketAddress.createUnresolved("127.0.0.1", port)
+                )
+                OkHttpClient.Builder()
+                    .proxy(proxy)
+                    .dns(TorRemoteDns)
+                    .connectTimeout(15, TimeUnit.SECONDS)
+                    .readTimeout(15, TimeUnit.SECONDS)
+                    .followRedirects(followRedirects)
+                    .build()
+            }
+        }
+        val key = "clearnet_$followRedirects"
+        return clientCache.getOrPut(key) {
+            OkHttpClient.Builder()
+                .dns(safeClearnetDns)
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(15, TimeUnit.SECONDS)
+                .followRedirects(followRedirects)
+                .build()
+        }
+    }
+
     private data class CnameCacheEntry(val canonicalHost: String?, val expiresAtMs: Long)
     private val cnameCache = java.util.concurrent.ConcurrentHashMap<String, CnameCacheEntry>()
 

@@ -134,7 +134,7 @@ data class BrowserErrorType(
                 "Your device date and time clock may be inaccurate.",
                 "Public Wi-Fi networks may be intercepting secure traffic."
             ),
-            canBypass = true
+            canBypass = false
         )
 
         /**

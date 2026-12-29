@@ -135,6 +135,16 @@ class UrlHelperTest {
 
         val normalUrl = "https://play.google.com/store/apps/details?id=com.whatsapp"
         assertEquals(normalUrl, UrlHelper.unwrapLinkShim(normalUrl))
+
+        // Spoofed paths/substrings on attacker domains must NOT be unwrapped
+        val spoofedIg = "https://evil.com/instagram.com?u=https%3A%2F%2Fattacker.example%2Fphish"
+        assertEquals(spoofedIg, UrlHelper.unwrapLinkShim(spoofedIg))
+
+        val spoofedFb = "https://notfacebook.com/l.php?u=https%3A%2F%2Fattacker.example%2Fphish"
+        assertEquals(spoofedFb, UrlHelper.unwrapLinkShim(spoofedFb))
+
+        val spoofedGoogle = "https://evil.com/google.com/url?q=https%3A%2F%2Fattacker.example%2Fphish"
+        assertEquals(spoofedGoogle, UrlHelper.unwrapLinkShim(spoofedGoogle))
     }
 
     @Test

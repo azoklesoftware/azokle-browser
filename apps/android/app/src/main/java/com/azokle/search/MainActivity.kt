@@ -52,9 +52,10 @@ import com.azokle.search.common.theme.AzokleSearchTheme
 import com.azokle.search.common.util.LocaleHelper
 import com.azokle.search.search.HomeViewModel
 
+import com.azokle.search.engine.AndroidPermissionHost
 import com.azokle.search.engine.FilePromptHost
 
-class MainActivity : FragmentActivity(), FilePromptHost {
+class MainActivity : FragmentActivity(), FilePromptHost, AndroidPermissionHost {
     private val viewModel: HomeViewModel by viewModels()
 
     /**
@@ -190,7 +191,7 @@ class MainActivity : FragmentActivity(), FilePromptHost {
     /**
      * Executes the request android permissions operation.
      */
-    fun requestAndroidPermissions(
+    override fun requestAndroidPermissions(
         permissions: Array<String>,
         callback: org.mozilla.geckoview.GeckoSession.PermissionDelegate.Callback
     ) {
@@ -634,6 +635,12 @@ class MainActivity : FragmentActivity(), FilePromptHost {
                     if (handled) {
                         return
                     }
+                }
+
+                val explicitScheme = com.azokle.search.common.util.UrlHelper.extractScheme(sanitized)
+                if (explicitScheme != null && !com.azokle.search.common.util.UrlHelper.isAllowedScheme(sanitized)) {
+                    Toast.makeText(this, "Unsupported link scheme", Toast.LENGTH_SHORT).show()
+                    return
                 }
 
                 val resolved = com.azokle.search.common.util.UrlHelper.resolveSearchOrUrl(this, sanitized)

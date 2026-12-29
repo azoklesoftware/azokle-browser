@@ -316,6 +316,7 @@ object GeckoEngineManager {
                                     val manifestUrl = json.optString("manifestUrl", "").trim().take(2048).takeIf { it.isNotBlank() }
                                     val manifestJson = json.optString("manifestJson", "").trim().take(262144).takeIf { it.isNotBlank() }
                                     val documentUrl = json.optString("documentUrl", "").trim().take(2048)
+                                    val isIncognito = json.optBoolean("isIncognito", false)
                                     val pageTitle = json.optString("pageTitle", "").trim().take(256)
                                     val fallbackIcon = json.optString("fallbackIcon", "").trim().take(2048).takeIf { it.isNotBlank() }
                                     val themeColorStr = json.optString("themeColor", "").trim().take(64).takeIf { it.isNotBlank() }
@@ -323,32 +324,40 @@ object GeckoEngineManager {
                                         try { android.graphics.Color.parseColor(it) } catch (e: Exception) { null }
                                     }
 
-                                    val activeTab = com.azokle.search.tabs.TabManager.activeTab
-                                    val targetTab = if (activeTab != null && (activeTab.url == documentUrl || documentUrl.isBlank())) {
-                                        activeTab
-                                    } else {
-                                        com.azokle.search.tabs.TabManager.tabs.value.find { it.url == documentUrl } ?: activeTab
-                                    }
-                                    val targetTabId = targetTab?.id ?: (com.azokle.search.tabs.TabManager.activeTabId.value ?: "active")
-                                    if (fallbackIcon != null && targetTab != null && targetTab.id == activeTab?.id) {
-                                        // AZK-HIGH-05: Never accept out-of-band favicons for Tor or Private tabs to prevent proxy bypass
-                                        if (!targetTab.isTor && !targetTab.isPrivate) {
-                                            com.azokle.search.tabs.TabManager.updateActiveTabFavicon(fallbackIcon)
+                                    if (documentUrl.isBlank()) {
+                                        JSONObject().apply {
+                                            put("ok", false)
+                                            put("error", "missing_document_url")
                                         }
+                                    } else {
+                                        val activeTab = com.azokle.search.tabs.TabManager.activeTab
+                                        val targetTab = com.azokle.search.tabs.TabManager.tabs.value.find { tab ->
+                                            tab.url == documentUrl && (tab.isPrivate || tab.isTor) == isIncognito
+                                        } ?: activeTab?.takeIf { it.url == documentUrl && (it.isPrivate || it.isTor) == isIncognito }
+
+                                        if (targetTab != null) {
+                                            val isTabSensitive = isIncognito || targetTab.isTor || targetTab.isPrivate
+                                            if (fallbackIcon != null && targetTab.id == activeTab?.id && !isTabSensitive) {
+                                                com.azokle.search.tabs.TabManager.updateActiveTabFavicon(fallbackIcon)
+                                            }
+                                            if (!isTabSensitive) {
+                                                com.azokle.search.pwa.PwaManager.onManifestDiscovered(
+                                                    tabId = targetTab.id,
+                                                    manifestUrl = manifestUrl,
+                                                    manifestJson = manifestJson,
+                                                    documentUrl = documentUrl,
+                                                    pageTitle = pageTitle,
+                                                    fallbackFaviconUrl = fallbackIcon,
+                                                    fallbackThemeColor = themeColor
+                                                )
+                                            }
+                                        }
+                                        JSONObject().apply { put("ok", true) }
                                     }
-                                    com.azokle.search.pwa.PwaManager.onManifestDiscovered(
-                                        tabId = targetTabId,
-                                        manifestUrl = manifestUrl,
-                                        manifestJson = manifestJson,
-                                        documentUrl = documentUrl,
-                                        pageTitle = pageTitle,
-                                        fallbackFaviconUrl = fallbackIcon,
-                                        fallbackThemeColor = themeColor
-                                    )
-                                    JSONObject().apply { put("ok", true) }
                                 }
                                 "ARTICLE_CONTENT_DISCOVERED" -> {
                                     val url = json.optString("url", "").trim().take(2048)
+                                    val isIncognito = json.optBoolean("isIncognito", false)
                                     val title = json.optString("title", "").trim().take(512)
                                     val byline = json.optString("byline", "").trim().take(256)
                                     val rawLeadImageUrl = json.optString("leadImageUrl", "").trim().take(2048).takeIf { it.isNotBlank() }
@@ -357,10 +366,9 @@ object GeckoEngineManager {
                                     } else null
                                     val readingMinutes = json.optInt("readingMinutes", 1).coerceAtLeast(1)
 
-
                                     val blocksArr = json.optJSONArray("blocks")
                                     val blocksList = mutableListOf<com.azokle.search.reader.ArticleBlock>()
-                                    if (blocksArr != null) {
+                                    if (!isIncognito && blocksArr != null) {
                                         for (i in 0 until blocksArr.length()) {
                                             val blockObj = blocksArr.optJSONObject(i)
                                             if (blockObj != null) {
@@ -380,14 +388,14 @@ object GeckoEngineManager {
 
                                     val paragraphsArr = json.optJSONArray("paragraphs")
                                     val paragraphsList = mutableListOf<String>()
-                                    if (paragraphsArr != null) {
+                                    if (!isIncognito && paragraphsArr != null) {
                                         for (i in 0 until paragraphsArr.length()) {
                                             val pText = paragraphsArr.optString(i, "").trim()
                                             if (pText.isNotBlank()) paragraphsList.add(pText)
                                         }
                                     }
 
-                                    if (url.isNotBlank() && (blocksList.isNotEmpty() || paragraphsList.isNotEmpty())) {
+                                    if (!isIncognito && url.isNotBlank() && (blocksList.isNotEmpty() || paragraphsList.isNotEmpty())) {
                                         val article = com.azokle.search.reader.ArticleContent(
                                             title = title.ifBlank { "Article Reader" },
                                             byline = byline.ifBlank { "Azokle Reader" },

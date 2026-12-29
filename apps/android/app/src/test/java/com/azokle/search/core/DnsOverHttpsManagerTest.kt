@@ -80,4 +80,40 @@ class DnsOverHttpsManagerTest {
         val adguardDns = DnsOverHttpsManager.getDnsForProvider("adguard")
         assertNotNull(adguardDns)
     }
+
+    @Test
+    fun testSafeClearnetDnsRejectsLocalAndOnionHosts() {
+        listOf("localhost", "sub.localhost", "printer.local", "meta.internal", "duckduckgo.onion")
+            .forEach { blocked ->
+                var threw = false
+                try {
+                    DnsOverHttpsManager.safeClearnetDns.lookup(blocked)
+                } catch (_: java.io.IOException) {
+                    threw = true
+                }
+                assertTrue("Expected safeClearnetDns to reject $blocked", threw)
+            }
+    }
+
+    @Test
+    fun testGetTorAwareClientEnforcesProxyWhenTorActiveAndFailsClosedOtherwise() {
+        com.azokle.search.tor.TorCircuitManager.setTorMode(false)
+        val failClosedClient = DnsOverHttpsManager.getTorAwareClient(forceTor = true)
+        var threw = false
+        try {
+            failClosedClient.dns.lookup("example.onion")
+        } catch (_: java.io.IOException) {
+            threw = true
+        }
+        assertTrue("Expected forceTor with inactive Tor to fail closed", threw)
+
+        com.azokle.search.tor.TorCircuitManager.setTorMode(true)
+        try {
+            val torClient = DnsOverHttpsManager.getTorAwareClient(forceTor = true)
+            assertEquals(java.net.Proxy.Type.SOCKS, torClient.proxy?.type())
+            assertEquals(com.azokle.search.tor.TorRemoteDns, torClient.dns)
+        } finally {
+            com.azokle.search.tor.TorCircuitManager.setTorMode(false)
+        }
+    }
 }

@@ -199,7 +199,7 @@ object DataBurnEngine {
                 AzokleCore.passkeyClearVault()
                 com.azokle.search.passkey.PasskeyVaultManager.getInstance(context).clearAll()
                 // AZK-VULN-24: Purge Sovereign Password Vault in-memory decrypted logins and encrypted storage
-                com.azokle.search.vault.PasswordVaultManager.clearAllLogins()
+                com.azokle.search.vault.PasswordVaultManager.clearAllLogins(context)
                 System.gc()
                 Runtime.getRuntime().gc()
             } catch (_: Exception) {}

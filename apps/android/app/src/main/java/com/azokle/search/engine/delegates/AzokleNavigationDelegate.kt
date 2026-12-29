@@ -138,9 +138,16 @@ class AzokleNavigationDelegate(
             }
         }
 
-        // 4. Standard web browsing, data/blob, and javascript schemes
-        if (scheme == "http" || scheme == "https" || scheme == "about" || scheme == "blob" || scheme == "data" || scheme == "javascript") {
+        // 4. Standard web browsing, data/blob, and strictly allowlisted internal about: pages
+        if (scheme == "http" || scheme == "https" || scheme == "blob" || scheme == "data") {
             return GeckoResult.fromValue(AllowOrDeny.ALLOW)
+        }
+        if (scheme == "about") {
+            val normalizedAbout = uriStr.trim().lowercase()
+            if (normalizedAbout == "about:blank" || normalizedAbout == "about:home" ||
+                normalizedAbout == "about:tor" || normalizedAbout == "about:srcdoc") {
+                return GeckoResult.fromValue(AllowOrDeny.ALLOW)
+            }
         }
 
         return GeckoResult.fromValue(AllowOrDeny.DENY)

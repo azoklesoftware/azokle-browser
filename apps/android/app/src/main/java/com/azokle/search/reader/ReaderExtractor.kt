@@ -66,12 +66,15 @@ object ReaderExtractor {
         }
     }
 
-    private val httpClient = OkHttpClient.Builder()
-        .dns(com.azokle.search.core.DnsOverHttpsManager.sharedDns)
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.SECONDS)
-        .followRedirects(false)
-        .build()
+    /**
+     * Evaluates safe HTTP client lazily via DnsOverHttpsManager with DoH + SSRF defense.
+     */
+    private fun getClearnetHttpClient(): OkHttpClient {
+        return com.azokle.search.core.DnsOverHttpsManager.getTorAwareClient(
+            forceTor = false,
+            followRedirects = false
+        )
+    }
 
     /**
      * Executes the cache article operation.
@@ -173,14 +176,14 @@ object ReaderExtractor {
             return true
         }
 
-        // Validate IP literals and resolve hostname to block private IP and cloud metadata SSRF
-        try {
-            val addrs = java.net.InetAddress.getAllByName(cleanHost)
-            if (addrs.any { isPrivateOrLoopbackIp(it) }) {
+        // Validate IP literals immediately; hostname A/AAAA records are validated via DoH + SSRF checks on connect
+        if (isIpLiteral) {
+            try {
+                val addr = java.net.InetAddress.getByName(cleanHost)
+                if (isPrivateOrLoopbackIp(addr)) return false
+            } catch (_: Exception) {
                 return false
             }
-        } catch (_: Exception) {
-            // Cannot resolve or offline; if it's an onion in Tor mode, handled above, else safe to fail closed or let network handle
         }
 
         return true
@@ -199,7 +202,7 @@ object ReaderExtractor {
                 .followRedirects(false)
                 .build()
         } else {
-            httpClient
+            getClearnetHttpClient()
         }
     }
 

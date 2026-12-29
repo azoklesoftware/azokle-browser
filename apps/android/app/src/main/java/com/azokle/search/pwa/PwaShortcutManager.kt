@@ -132,8 +132,8 @@ object PwaShortcutManager {
         val targetSize = Math.max(am?.launcherLargeIconSize ?: 192, 192)
 
         val isTor = com.azokle.search.tor.TorCircuitManager.isTorActive ||
-                pageUrl.contains(".onion", ignoreCase = true) ||
-                (iconUrl?.contains(".onion", ignoreCase = true) == true)
+                com.azokle.search.downloads.DownloadManager.isOnionUrl(pageUrl) ||
+                com.azokle.search.downloads.DownloadManager.isOnionUrl(iconUrl)
 
         // If Tor is active or on onion service, avoid unproxied clearnet Coil requests to prevent IP/DNS leaks
         if (isTor) {
@@ -141,21 +141,33 @@ object PwaShortcutManager {
         }
 
         val imageLoader = ImageLoader.Builder(context)
+            .callFactory { request ->
+                com.azokle.search.core.DnsOverHttpsManager.getTorAwareClient(
+                    forceTor = com.azokle.search.tor.TorCircuitManager.isTorActive,
+                    followRedirects = true
+                ).newCall(request)
+            }
             .components {
                 add(SvgDecoder.Factory())
             }
             .allowHardware(false)
             .build()
 
-        // Candidate URLs in priority order
+        // Candidate URLs in priority order (validated for SSRF safety)
         val candidates = mutableListOf<String>()
-        if (!iconUrl.isNullOrBlank()) candidates.add(iconUrl)
+        if (!iconUrl.isNullOrBlank() && com.azokle.search.reader.ReaderExtractor.isSafePublicUrl(iconUrl, isTor = false)) {
+            candidates.add(iconUrl)
+        }
         try {
             val uri = URI(pageUrl)
             val origin = "${uri.scheme}://${uri.authority}"
-            candidates.add("$origin/apple-touch-icon.png")
-            candidates.add("$origin/apple-touch-icon-precomposed.png")
-            candidates.add("$origin/favicon.ico")
+            val fallbacks = listOf(
+                "$origin/apple-touch-icon.png",
+                "$origin/apple-touch-icon-precomposed.png",
+                "$origin/favicon.ico"
+            )
+            fallbacks.filter { com.azokle.search.reader.ReaderExtractor.isSafePublicUrl(it, isTor = false) }
+                .forEach { candidates.add(it) }
         } catch (e: Exception) {}
 
         for (candidateUrl in candidates) {

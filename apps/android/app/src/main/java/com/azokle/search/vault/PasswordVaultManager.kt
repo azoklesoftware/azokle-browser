@@ -472,8 +472,27 @@ object PasswordVaultManager {
      * Clears all all logins.
      */
     @Synchronized
-    fun clearAllLogins() {
-        persistLogins(emptyList())
+    fun clearAllLogins(context: Context? = null) {
+        if (encryptedPrefs == null && context != null) {
+            init(context)
+        }
+        val prefs = encryptedPrefs
+        if (prefs != null) {
+            prefs.edit().remove(KEY_LOGINS).commit()
+            _loginsFlow.value = emptyList()
+            return
+        }
+        // Fallback when Keystore/EncryptedSharedPreferences is unavailable: clear in-memory state and shred backing file
+        _loginsFlow.value = emptyList()
+        if (context != null) {
+            try {
+                val sharedPrefsDir = java.io.File(context.applicationInfo.dataDir, "shared_prefs")
+                val prefsFile = java.io.File(sharedPrefsDir, "$PREFS_FILE.xml")
+                if (prefsFile.exists()) {
+                    com.azokle.search.incineration.DataBurnEngine.shredFile(prefsFile)
+                }
+            } catch (_: Exception) {}
+        }
     }
 
     /**

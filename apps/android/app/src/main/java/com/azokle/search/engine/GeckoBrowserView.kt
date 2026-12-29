@@ -210,7 +210,8 @@ fun GeckoBrowserView(
                 // Initialize native media subsystem & bridge GeckoView MediaSession
                 MediaPlaybackManager.initialize(ctx)
                 try {
-                    session.settings.suspendMediaWhenInactive = false
+                    val allowBackgroundAudio = com.azokle.search.common.util.PreferencesManager.getInstance(ctx).isBackgroundAudioEnabled()
+                    session.settings.suspendMediaWhenInactive = !allowBackgroundAudio
                 } catch (e: Exception) {}
                 val tabSessionId = tabId ?: session.hashCode().toString()
                 session.mediaSessionDelegate = GeckoMediaSessionBridge(
@@ -267,7 +268,7 @@ fun GeckoBrowserView(
                     tabId = tabId,
                     isPrivate = isPrivate,
                     isTor = isTor,
-                    currentUrlProvider = { url },
+                    currentUrlProvider = { lastLoadedUrl.ifBlank { url } },
                     onTitleChanged = onTitleChanged,
                     onFullScreenChanged = onFullScreenChanged,
                     onLinkLongPressed = onLinkLongPressed,

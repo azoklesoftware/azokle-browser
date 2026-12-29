@@ -113,8 +113,9 @@ object TorCircuitManager {
                 val binder = service as? TorService.LocalBinder
                 torServiceInstance = binder?.service
                 val port = torServiceInstance?.socksPort
-                if (port != null && port > 0) {
+                if (port != null && port > 0 && port != socksPort) {
                     socksPort = port
+                    GeckoEngineManager.notifyTorStateChanged(isTorActive, socksPort)
                 }
             } catch (e: Exception) {
                 // Safe fallback

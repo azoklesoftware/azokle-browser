@@ -17,6 +17,7 @@
 package com.azokle.search.engine.ui
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -56,7 +57,7 @@ class BrowserErrorTypeTest {
         val error = BrowserErrorType.sslWarning("https://expired.badssl.com")
         assertEquals(BrowserErrorCategory.SSL, error.category)
         assertEquals("ERR_CERT_AUTHORITY_INVALID", error.errorCode)
-        assertTrue(error.canBypass)
+        assertFalse(error.canBypass)
     }
 
     @Test

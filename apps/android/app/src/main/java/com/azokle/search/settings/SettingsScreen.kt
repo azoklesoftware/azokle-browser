@@ -189,6 +189,25 @@ fun SettingsScreen(
     var isCheckingUpdates by remember { mutableStateOf(false) }
     var pendingUpdateInfo by remember { mutableStateOf<com.azokle.search.common.util.UpdateInfo?>(null) }
 
+    val vaultExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { targetUri ->
+        if (targetUri == null) {
+            ToastManager.show("Export cancelled")
+            return@rememberLauncherForActivityResult
+        }
+        try {
+            val json = EncryptedVaultManager.getInstance(context).exportFullBackupJson()
+            context.contentResolver.openOutputStream(targetUri)?.use { out ->
+                out.write(json.toByteArray(Charsets.UTF_8))
+                out.flush()
+            }
+            ToastManager.showSuccess("Vault backup exported to file")
+        } catch (_: Exception) {
+            ToastManager.showError("Failed to export vault backup")
+        }
+    }
+
     // Dynamic preferences states
     var currentSafeSearch by remember { mutableStateOf(prefsManager.getSafeSearch()) }
     var isBackgroundAudio by remember { mutableStateOf(prefsManager.isBackgroundAudioEnabled()) }
@@ -614,10 +633,19 @@ fun SettingsScreen(
                             icon = Icons.Default.Download,
                             title = "Export Vault Backup",
                             onClick = {
-                                val json = EncryptedVaultManager.getInstance(context).exportFullBackupJson()
-                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                cm.setPrimaryClip(ClipData.newPlainText("Azokle Vault Backup", json))
-                                ToastManager.showSuccess("Encrypted backup copied to clipboard")
+                                com.azokle.search.core.BiometricAuthManager.authenticate(
+                                    context = context,
+                                    title = "Export Vault Backup",
+                                    subtitle = "Verify identity before exporting your saved bookmarks and quick links",
+                                    onAuthenticated = {
+                                        val timestamp = java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US)
+                                            .format(java.util.Date())
+                                        vaultExportLauncher.launch("azokle-vault-backup-$timestamp.json")
+                                    },
+                                    onDenied = { reason ->
+                                        ToastManager.showError(reason)
+                                    }
+                                )
                             }
                         )
 

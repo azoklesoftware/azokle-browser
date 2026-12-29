@@ -195,6 +195,16 @@ object ShareHelper {
      * Opens the target URL in an external app/browser.
      */
     fun openInExternalBrowser(context: Context, url: String) {
+        if (com.azokle.search.tor.TorCircuitManager.isTorActive ||
+            com.azokle.search.downloads.DownloadManager.isOnionUrl(url)) {
+            ToastManager.show("Tor and .onion links cannot open in external clearnet apps")
+            return
+        }
+        val scheme = UrlHelper.extractScheme(url)?.lowercase()
+        if (scheme != "http" && scheme != "https") {
+            ToastManager.show("Only HTTP/HTTPS links can open in an external browser")
+            return
+        }
         try {
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK

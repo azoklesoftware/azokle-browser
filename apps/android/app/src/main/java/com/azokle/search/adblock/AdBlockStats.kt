@@ -99,12 +99,11 @@ object AdBlockStats {
      * Executes the record block operation.
      */
     fun recordBlock(blockedHost: String, categoryId: Int? = null) {
-        val cleanHost = blockedHost.lowercase().trim()
+        val cleanHost = blockedHost.lowercase().trim().trimEnd('.')
         if (cleanHost.isBlank() ||
-            cleanHost == "azokle.com" || cleanHost.endsWith(".azokle.com") || cleanHost.contains("azokle") ||
+            cleanHost == "azokle.com" || cleanHost.endsWith(".azokle.com") ||
             cleanHost == "cloudflare.com" || cleanHost.endsWith(".cloudflare.com") ||
-            cleanHost == "cloudflareinsights.com" || cleanHost.endsWith(".cloudflareinsights.com") ||
-            cleanHost.contains("cloudflare")) {
+            cleanHost == "cloudflareinsights.com" || cleanHost.endsWith(".cloudflareinsights.com")) {
             return
         }
 

@@ -40,6 +40,7 @@ import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.SlowScriptResponse
 import org.mozilla.geckoview.WebResponse
 import java.net.URI
+import kotlinx.coroutines.launch
 
 /**
  * Enterprise Content Delegate extracted from monolithic GeckoBrowserView.
@@ -169,25 +170,38 @@ class AzokleContentDelegate(
             ""
         }
 
+        // Sanitize media srcUri (disallow file/content/chrome/resource/javascript/non-image data URIs)
+        val safeSrcUri = if (!srcUri.isNullOrBlank()) {
+            val trimmedSrc = srcUri.trim()
+            val scheme = try { Uri.parse(trimmedSrc).scheme?.lowercase() ?: "" } catch (e: Exception) { "" }
+            when {
+                scheme == "http" || scheme == "https" || scheme == "blob" -> trimmedSrc
+                scheme == "data" && trimmedSrc.startsWith("data:image/", ignoreCase = true) -> trimmedSrc
+                else -> null
+            }
+        } else {
+            null
+        }
+
         // Map ContextElement.type to ContextMediaType
         val mediaType = when (element.type) {
             GeckoSession.ContentDelegate.ContextElement.TYPE_IMAGE -> ContextMediaType.IMAGE
             GeckoSession.ContentDelegate.ContextElement.TYPE_VIDEO -> ContextMediaType.VIDEO
             GeckoSession.ContentDelegate.ContextElement.TYPE_AUDIO -> ContextMediaType.AUDIO
             else -> {
-                if (!srcUri.isNullOrBlank()) ContextMediaType.IMAGE
+                if (!safeSrcUri.isNullOrBlank()) ContextMediaType.IMAGE
                 else ContextMediaType.NONE
             }
         }
 
-        if (safeLink.isNotBlank() || !srcUri.isNullOrBlank()) {
+        if (safeLink.isNotBlank() || !safeSrcUri.isNullOrBlank()) {
             val target = LinkContextTarget(
                 url = safeLink,
                 title = title,
                 isImage = mediaType == ContextMediaType.IMAGE,
-                imageSrc = srcUri,
+                imageSrc = safeSrcUri,
                 mediaType = mediaType,
-                mediaSrc = srcUri
+                mediaSrc = safeSrcUri
             )
             mainHandler.post {
                 // Ensure tab and session are still active before displaying context popup
@@ -220,55 +234,34 @@ class AzokleContentDelegate(
         val mimeType = contentType ?: "application/octet-stream"
         val headerLength = (response.headers["Content-Length"] ?: response.headers["content-length"])?.toLongOrNull() ?: 0L
 
-        // STAGE THE STREAM IMMEDIATELY:
+        // STAGE THE STREAM OFF THE MAIN THREAD:
         // GeckoView gives us response.body (InputStream) directly from the authenticated session.
-        // Reading response.body directly preserves session cookies, authentication headers,
-        // single-use download tokens, POST-generated streams, and client-side blob: URLs!
-        var stagedFile: java.io.File? = null
-        try {
-            val stagingDir = java.io.File(context.cacheDir, "download_staging").apply { mkdirs() }
-            val tempFile = java.io.File(stagingDir, "stage_${java.util.UUID.randomUUID().toString().take(8)}.tmp")
-            response.body?.use { inStream ->
-                tempFile.outputStream().use { outStream ->
-                    inStream.copyTo(outStream)
+        // Copying the stream on Dispatchers.IO preserves auth cookies & single-use tokens without main-thread ANRs.
+        val bodyStream = response.body
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            var stagedFile: java.io.File? = null
+            try {
+                if (bodyStream != null) {
+                    val stagingDir = java.io.File(context.cacheDir, "download_staging").apply { mkdirs() }
+                    val tempFile = java.io.File(stagingDir, "stage_${java.util.UUID.randomUUID().toString().take(8)}.tmp")
+                    bodyStream.use { inStream ->
+                        tempFile.outputStream().use { outStream ->
+                            inStream.copyTo(outStream)
+                        }
+                    }
+                    if (tempFile.exists() && tempFile.length() > 0L) {
+                        stagedFile = tempFile
+                    } else {
+                        tempFile.delete()
+                    }
                 }
-            }
-            if (tempFile.exists() && tempFile.length() > 0L) {
-                stagedFile = tempFile
-            }
-        } catch (e: Throwable) {
-            Log.w("AzokleContentDelegate", "Error staging download response stream: ${e.message}")
-        }
-
-        val effectiveLength = stagedFile?.length()?.takeIf { it > 0L } ?: headerLength
-
-        val payload = DownloadConfirmationPayload(
-            url = downloadUrl,
-            filename = filename,
-            mimeType = mimeType,
-            contentLength = effectiveLength,
-            headers = response.headers,
-            isPrivate = isPrivate,
-            isTor = isTor,
-            stagedFilePath = stagedFile?.absolutePath
-        )
-
-        if (onDownloadConfirmationRequested != null) {
-            mainHandler.post {
-                onDownloadConfirmationRequested.invoke(payload)
-            }
-        } else {
-            // AZK-VULN-06: Refuse silent drive-by downloads of executable or application package binaries
-            if (DownloadManager.isDangerousExecutable(filename, mimeType)) {
-                Log.w("AzokleContentDelegate", "AZK-VULN-06: Blocked unconfirmed drive-by download of executable '$filename' ($mimeType)")
-                try {
-                    stagedFile?.delete()
-                } catch (_: Throwable) {}
-                return
+            } catch (e: Throwable) {
+                Log.w("AzokleContentDelegate", "Error staging download response stream: ${e.message}")
             }
 
-            DownloadManager.startDownload(
-                context = context,
+            val effectiveLength = stagedFile?.length()?.takeIf { it > 0L } ?: headerLength
+
+            val payload = DownloadConfirmationPayload(
                 url = downloadUrl,
                 filename = filename,
                 mimeType = mimeType,
@@ -278,7 +271,36 @@ class AzokleContentDelegate(
                 isTor = isTor,
                 stagedFilePath = stagedFile?.absolutePath
             )
-            Toast.makeText(context, "Downloading $filename...", Toast.LENGTH_SHORT).show()
+
+            if (onDownloadConfirmationRequested != null) {
+                mainHandler.post {
+                    onDownloadConfirmationRequested.invoke(payload)
+                }
+            } else {
+                // AZK-VULN-06: Refuse silent drive-by downloads of executable or application package binaries
+                if (DownloadManager.isDangerousExecutable(filename, mimeType)) {
+                    Log.w("AzokleContentDelegate", "AZK-VULN-06: Blocked unconfirmed drive-by download of executable '$filename' ($mimeType)")
+                    try {
+                        stagedFile?.delete()
+                    } catch (_: Throwable) {}
+                    return@launch
+                }
+
+                DownloadManager.startDownload(
+                    context = context,
+                    url = downloadUrl,
+                    filename = filename,
+                    mimeType = mimeType,
+                    contentLength = effectiveLength,
+                    headers = response.headers,
+                    isPrivate = isPrivate,
+                    isTor = isTor,
+                    stagedFilePath = stagedFile?.absolutePath
+                )
+                mainHandler.post {
+                    Toast.makeText(context, "Downloading $filename...", Toast.LENGTH_SHORT).show()
+                }
+            }
         }
     }
 
@@ -349,18 +371,21 @@ class AzokleContentDelegate(
      * Handles on web app manifest events.
      */
     override fun onWebAppManifest(session: GeckoSession, manifest: JSONObject) {
+        if (isPrivate || isTor) {
+            plugins.forEach { it.onWebAppManifest(session, manifest) }
+            return
+        }
         mainHandler.post {
             try {
                 val activeTabId = tabId ?: "active"
                 val name = manifest.optString("name", "").ifBlank { manifest.optString("short_name", "") }
-                val startUrl = manifest.optString("start_url", "").takeIf { it.isNotBlank() }
                 val themeColorStr = manifest.optString("theme_color", "").takeIf { it.isNotBlank() }
                 val themeColor = themeColorStr?.let {
                     try { Color.parseColor(it) } catch (e: Exception) { null }
                 }
                 PwaManager.onManifestDiscovered(
                     tabId = activeTabId,
-                    manifestUrl = startUrl,
+                    manifestUrl = null,
                     manifestJson = manifest.toString(),
                     documentUrl = currentUrlProvider(),
                     pageTitle = name,
